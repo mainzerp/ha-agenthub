@@ -141,9 +141,8 @@ def _build_music_service_data(action: dict) -> dict[str, Any]:
     elif action_name == "shuffle_set":
         if "shuffle" in params:
             data["shuffle"] = bool(params["shuffle"])
-    elif action_name == "repeat_set":
-        if "repeat" in params:
-            data["repeat"] = params["repeat"]
+    elif action_name == "repeat_set" and "repeat" in params:
+        data["repeat"] = params["repeat"]
 
     return data
 
