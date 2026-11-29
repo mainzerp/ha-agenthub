@@ -35,8 +35,11 @@ than a few file reads: search and exploration, research, bulk or mechanical edit
 builds and verification.
 
 - Write a standalone prompt: goal, absolute paths, constraints, output format, how to verify. Children inherit
-  nothing: state the repo id, the jcodemunch rule, English-only code and no emojis, the prime directives
-  (`docs/project/prime-directives.md`) for code changes, and never touching the live instance.
+  nothing: state the Gortex rule (paste the block under "Code exploration"), English-only code and no emojis, the
+  prime directives (`docs/project/prime-directives.md`) for code changes, and never touching the live instance.
+  Subagents navigate with Gortex like the main session; a child that greps or globs indexed source has not
+  followed its brief. Where the harness offers them, prefer the Gortex-only agent types (`gortex-search` for
+  locating code and tracing paths, `gortex-impact` for blast radius) for exploration.
 - One job per agent. Run independent agents in parallel (one message, several calls) whenever the work splits; do
   not redo a running agent's work.
 - Pick the model by job: exploration and search `haiku`; planning and design `opus`; implementation `sonnet` for
@@ -47,18 +50,36 @@ builds and verification.
 - Images: if the active model cannot read one, delegate to a vision-capable child with the image paths and the exact
   question, and require it to state uncertainty instead of inventing detail. Never guess from file names.
 
-## Code exploration (jcodemunch)
+## Code exploration (Gortex)
 
-Navigate code with the jcodemunch MCP server instead of `grep`/`glob`/`read` sweeps; the server documents its own
-tools.
+Navigate code with the Gortex MCP server (`mcp__gortex__*`: `search`, `explore`, `read`, `relations`, `trace`,
+`analyze`, `change`, `recall`, `workspace`, `capabilities`, `response`) instead of `grep`/`glob`/`read` sweeps.
+`capabilities` and `gortex guide` document the tools. Gortex is set up machine-wide (MCP server and hooks in the user
+config, hooks in `enrich` mode); the repo holds no Gortex files, so never run `gortex install` or `gortex init` here.
 
-- Repo id `mainzerp/ha-agenthub`; confirm with `resolve_repo` and run `index_folder` once per machine. Always pass
-  absolute paths (relative ones resolve against the server's directory).
-- `Read` only the file you are about to edit. After edits call `register_edit`; after new modules, renames or moves
-  re-run `index_folder`.
-- `no_implementation_found` is evidence of absence; `degraded` is not.
+- Symbol ids look like `ha-agenthub/<path>::<Symbol>`, for example
+  `ha-agenthub/container/app/entity/deterministic_resolver.py::resolve_entity_deterministic_first`.
+- The daemon watches the filesystem: no `register_edit`, no manual re-index after edits, new modules, renames or
+  moves. If a query says the daemon is not reachable or does not track the repo:
+  `gortex daemon start --detach`, then `gortex track "F:\Github\ha-agenthub"`.
+- `Read` only the file you are about to edit.
+- Index coverage: `container/app`, `container/tests`, `custom_components`, `scripts` (Python, plus the dashboard
+  JS, Jinja `.html` and CSS under `container/app/dashboard/` and the orb card JS), `docs/`, `brain/`,
+  `.agents/skills/`, `.github/workflows/` and the root files. Known gap: vendored assets under
+  `container/app/dashboard/static/vendor/` (JS, CSS, README) are not indexed; read them directly when needed.
 - Not indexed and never hand-edited: `.venv*/`, `*_cache/`, `container/data/`, `secrets/`, `docs/SubAgent/`,
-  `node_modules/`; vendored assets under `container/app/dashboard/static/vendor/` may be partial.
+  `node_modules/`.
+- Worktrees under `.claude/worktrees/` are not indexed. Gortex answers a session inside one from the `main` graph
+  (checked: no route, base corpus), so results can differ from the worktree's branch. In a worktree, use Gortex to
+  orient, then read the files you changed or depend on directly from the worktree path.
+
+The Gortex rule, to paste into every child prompt:
+
+> Navigate with the Gortex MCP tools (`mcp__gortex__search`, `explore`, `read`, `relations`, `trace`, `analyze`,
+> `change`) instead of grep, glob or read sweeps. Symbol ids are `ha-agenthub/<path>::<Symbol>`. Read with the
+> native Read tool only the file you are about to edit. Before changing code call `change(operation:"impact")`
+> on the symbol. Do not run `gortex install`, `gortex init`, `gortex track` or restart the daemon; if Gortex
+> reports the repo untracked or unreachable, stop and report it.
 
 ## Knowledge library (Athenaeum MCP)
 

@@ -4,6 +4,16 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-11-29 — tooling: Gortex replaces jcodemunch for code navigation
+
+- **Agents and subagents navigate code with the Gortex MCP server, not jcodemunch.** Setup is machine-wide: MCP
+  server and hooks live in the user config, hooks run in `enrich` mode, and the daemon tracks
+  `F:\Github\ha-agenthub`. The repo holds no Gortex files (no `.claude/settings*.json`, `.gortex/`, `.mcp.json`).
+  Rationale: the daemon watches the filesystem, so the `register_edit` and `index_folder` steps disappear, and one
+  graph serves the main session and children alike. The operating rules moved to `AGENTS.md` (Code exploration).
+  Supersedes the jcodemunch "Tooling" line in the 2026-11 project-setup entry below. The jcodemunch server stays
+  registered until the owner confirms Gortex works in a fresh session.
+
 ## 2026-11-21 — orchestrator: wake-word-only turns skip classification; exact names stay an LLM pick
 
 - **A turn whose text is nothing but a configured wake word plus
