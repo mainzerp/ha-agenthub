@@ -36,6 +36,20 @@ Live pipeline in board format — headings are columns, cards are
   store + local tool for the general agent, per-user cap with age eviction
   (session-memory lessons in Athenaeum `ha-agenthub` topic). Verify: memory
   persists across conversations and is controllable per user.
+- Evaluate Haru-4B full-duplex voice once HA supports bidirectional audio · priority: P3 · area: voice
+  Outcome: a decision whether a full-duplex speech model can replace the
+  STT -> LLM -> TTS chain for voice turns. Blocked: Home Assistant has no
+  bidirectional (simultaneous speech in and out) audio pipeline yet; revisit
+  when it does. Candidate: https://huggingface.co/higurashi-ai/Haru-4B
+  (Apache-2.0, research base model; Qwen3.5-4B backbone with a 24 kHz audio
+  codec, English/German/French and six more languages, persona via text
+  character card, voice via reference clip; NVIDIA GPU with about 12 GB;
+  PyTorch, MLX and vLLM-Omni; CPU-only support not stated). Open points:
+  German quality, GPU requirement against the Docker CPU image, how it
+  would coexist with the agent routing and action path (a duplex model
+  speaks on its own, agents must stay the executor). Next step: none until
+  the HA audio pipeline changes. Verify: a short spike on a GPU host with
+  German voice input once HA exposes the stream.
 
 ## In Progress
 
