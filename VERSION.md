@@ -1,12 +1,23 @@
 # Version
 
-**Current Version:** 3.20.0
+**Current Version:** 3.20.1
 
 ## Recent Changes
 
-(tracking changes since 3.20.0)
+(tracking changes since 3.20.1)
 
 ## Version History
+
+### 3.20.1 (PATCH) -- dependency refresh and a lint fix
+
+(commits e68ab27, deca31d, 67a07c8, 17bc63c, 1bfacf3, 2005349, ff8cbd3, a631c7b, 2858212, 31095eb, cec0956; PRs #228-#235, #243, #244)
+
+- Deps: fastapi 0.143.3 to 0.162.4 (the hashed `container/requirements.lock` is regenerated for both platforms); container base image `python` moves to digest `935c3c5`; dev tooling ruff 0.17.6, mypy >= 2.4.1, pytest-asyncio >= 1.5.0, tzdata >= 2026.6.
+- CI: GitHub Actions bumps (`home-assistant/actions/hassfest`, the CodeQL action group, `softprops/action-gh-release` 3.0.4, `docker/login-action` 4.8.0).
+- Fix (agents): the music service-data builder folds the nested `repeat_set` check into its `elif` (ruff SIM102); behavior is unchanged.
+- Docs: code navigation moves from jcodemunch to Gortex in `AGENTS.md`; the Haru-4B full-duplex voice evaluation joins the backlog.
+- Upgrade: pull the new image; no migration, no settings change. The integration only changes its version string.
+- Verification: full gate `scripts/ci.py` (Ruff, self-docs and card sync, lock check for x86_64 and aarch64, container suite 5892 passed with coverage 87.08%, bridge suite 337 passed, bandit, pip-audit for both lock files, docker build and smoke test, Trivy with 0 unignored HIGH/CRITICAL findings); mypy stays report-only. The first gate run lost one xdist worker (`worker crashed` in `test_voice_recordings.py`, no assertion failure; the file passes alone) and was rerun clean. Not verified: behaviour on the live instance with fastapi 0.162.4.
 
 ### 3.20.0 (MINOR) -- truthful replies, better device recall, no LLM call for a bare wake word
 
