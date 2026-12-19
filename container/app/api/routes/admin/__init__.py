@@ -57,6 +57,9 @@ from ._misc import (
 from ._misc import (
     router as _misc_router,
 )
+from ._satellites import (
+    router as _satellites_router,
+)
 from ._settings import (
     SettingsUpdatePayload,
     WakeBriefingSettingsPayload,
@@ -89,6 +92,7 @@ router.include_router(_settings_router)
 router.include_router(_llm_providers_router)
 router.include_router(_ha_connection_router)
 router.include_router(_timers_router)
+router.include_router(_satellites_router)
 router.include_router(_agents_router)
 router.include_router(_misc_router)
 router.include_router(_voice_router)

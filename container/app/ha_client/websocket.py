@@ -23,6 +23,22 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class MediaPlayerLinkIssue:
+    """Why one Music Assistant media player has no HA counterpart.
+
+    ``player_id`` is the raw registry unique_id. ``reason`` is one of
+    ``source_hidden``, ``source_not_registered``, ``mac_ambiguous``,
+    ``mac_without_esphome_player`` or ``unrecognized_player_id``.
+    ``candidates`` lists the ESPHome media players sharing the MAC when it
+    is ambiguous (sorted entity ids), else it is empty.
+    """
+
+    player_id: str
+    reason: str
+    candidates: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class EntityRegistryInfo:
     """What AgentHub keeps from one ``config/entity_registry/list`` response.
 
@@ -36,6 +52,9 @@ class EntityRegistryInfo:
     ``device_ids`` and ``platforms`` link satellites, media players and
     ESPHome Assistant Volume controls. ``media_player_sources`` maps
     Music Assistant players to their registered HA counterparts.
+    ``media_player_link_issues`` maps every visible Music Assistant player
+    that ``media_player_sources`` could not link to the reason why
+    (diagnostics only; no voice path reads it).
     """
 
     hidden_ids: frozenset[str] = frozenset()
@@ -46,6 +65,7 @@ class EntityRegistryInfo:
     platforms: dict[str, str] = field(default_factory=dict)
     media_player_sources: dict[str, tuple[str, ...]] = field(default_factory=dict)
     assistant_volume_ids: frozenset[str] = frozenset()
+    media_player_link_issues: dict[str, MediaPlayerLinkIssue] = field(default_factory=dict)
 
 
 # Registry entity categories that mark configuration and diagnostic entities
@@ -63,12 +83,44 @@ _ASSISTANT_VOLUME = re.compile(rf"{_MAC}(?:-number-|/0/number/)assistant[ _]volu
 _ESPHOME_PLAYER = re.compile(rf"({_MAC})(?:-media_player-|/0/media_player/)", re.IGNORECASE)
 
 
-def _media_player_sources(platforms: dict[str, str], unique_ids: dict[str, str]) -> dict[str, tuple[str, ...]]:
-    """Link MA player IDs only by the original HA entity ID or an exact ESPHome MAC."""
+def _esphome_players_by_mac(platforms: dict[str, str], unique_ids: dict[str, str]) -> dict[str, list[str]]:
+    """Index ESPHome media player entity ids by the MAC their unique_id carries."""
     by_mac: dict[str, list[str]] = {}
     for eid, uid in unique_ids.items():
         if platforms[eid] == "esphome" and (match := _ESPHOME_PLAYER.match(uid)):
             by_mac.setdefault(match[1].lower().replace(":", ""), []).append(eid)
+    return by_mac
+
+
+def _media_player_link_issues(
+    platforms: dict[str, str],
+    unique_ids: dict[str, str],
+    sources: dict[str, tuple[str, ...]],
+    hidden: set[str],
+) -> dict[str, MediaPlayerLinkIssue]:
+    """Explain every visible Music Assistant player that ``sources`` left unlinked."""
+    by_mac = _esphome_players_by_mac(platforms, unique_ids)
+    issues: dict[str, MediaPlayerLinkIssue] = {}
+    for eid, uid in unique_ids.items():
+        if platforms[eid] != "music_assistant" or eid in sources:
+            continue
+        if uid.startswith("media_player."):
+            reason = "source_hidden" if uid in hidden else "source_not_registered"
+            issues[eid] = MediaPlayerLinkIssue(uid, reason)
+        elif re.fullmatch(_MAC, uid, re.IGNORECASE):
+            players = by_mac.get(uid.lower().replace(":", ""), [])
+            if len(players) > 1:
+                issues[eid] = MediaPlayerLinkIssue(uid, "mac_ambiguous", tuple(sorted(players)))
+            else:
+                issues[eid] = MediaPlayerLinkIssue(uid, "mac_without_esphome_player")
+        else:
+            issues[eid] = MediaPlayerLinkIssue(uid, "unrecognized_player_id")
+    return issues
+
+
+def _media_player_sources(platforms: dict[str, str], unique_ids: dict[str, str]) -> dict[str, tuple[str, ...]]:
+    """Link MA player IDs only by the original HA entity ID or an exact ESPHome MAC."""
+    by_mac = _esphome_players_by_mac(platforms, unique_ids)
 
     sources: dict[str, tuple[str, ...]] = {}
     for eid, uid in unique_ids.items():
@@ -131,6 +183,7 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
         category = row.get("entity_category")
         if isinstance(category, str) and category in NON_PRIMARY_ENTITY_CATEGORIES:
             categories[eid] = category
+    media_player_sources = _media_player_sources(platforms, player_ids)
     return EntityRegistryInfo(
         hidden_ids=frozenset(hidden),
         user_names=user_names,
@@ -138,8 +191,9 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
         entity_ids=frozenset(visible),
         device_ids=device_ids,
         platforms=platforms,
-        media_player_sources=_media_player_sources(platforms, player_ids),
+        media_player_sources=media_player_sources,
         assistant_volume_ids=frozenset(assistant_volume_ids),
+        media_player_link_issues=_media_player_link_issues(platforms, player_ids, media_player_sources, hidden),
     )
 
 

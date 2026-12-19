@@ -1,0 +1,412 @@
+{% extends "dashboard_base.html" %}
+{% block page_title %}Satellites{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/pages/satellites.css') }}">{% endblock %}
+{% block header_title %}Satellites{% endblock %}
+{% block page_content %}
+<div x-data="satellitesPage()" x-init="init()">
+    <div id="satellites-alpine-warning" class="card alpine-warning">
+        <p class="m-0 text-danger fw-600">
+            The satellite overview failed to initialize (Alpine.js unavailable). Reload the page or restore network access.
+        </p>
+    </div>
+
+    <div class="page-header">
+        <div class="page-header-text">
+            <p class="page-subtitle">Home Assistant Assist satellites (for example Echo Shows running ESPHome firmware) with their room, availability, capabilities, associated media players and agent visibility. Links between a satellite and its players come from the Home Assistant device and entity registries. Auto-refreshes every 30s while this tab is visible.</p>
+        </div>
+        <div class="page-actions gap-sm">
+            <span class="text-muted" x-show="loaded" x-text="satellites.length + ' satellite(s)'"></span>
+            <span class="text-muted text-xs" x-show="updatedAt" x-text="'Updated ' + updatedAt"></span>
+            <button type="button" class="btn btn-sm btn-secondary" :disabled="refreshing" @click="load()" x-text="refreshing ? 'Refreshing...' : 'Refresh'">Refresh</button>
+        </div>
+    </div>
+
+    <div x-show="error" x-cloak class="alert alert-error mb-md" role="alert" x-text="error"></div>
+
+    <div x-show="loaded && !registryLoaded" x-cloak class="alert alert-warning mb-md" role="status">
+        The Home Assistant entity registry is not loaded yet, so device links may be incomplete. Refresh in a moment.
+    </div>
+
+    <!-- Loading -->
+    <div x-show="!loaded && !error" class="sat-grid" aria-busy="true">
+        <div class="skeleton skeleton-card"></div>
+        <div class="skeleton skeleton-card"></div>
+    </div>
+
+    <!-- Empty -->
+    <template x-if="loaded && satellites.length === 0">
+        <div class="empty-state">
+            <p>No satellites found. Devices that have an <span class="text-mono">assist_satellite</span> entity in Home Assistant appear here.</p>
+        </div>
+    </template>
+
+    <!-- One card per satellite device -->
+    <div class="sat-grid" x-show="satellites.length > 0">
+        <template x-for="sat in satellites" :key="sat.device_id">
+            <div class="card sat-card">
+                <div class="sat-head">
+                    <div class="min-w-0">
+                        <h2 class="sat-name" x-text="sat.name || sat.device_id"></h2>
+                        <div class="sat-area" x-text="sat.area_name || 'No area'"></div>
+                    </div>
+                    <span class="badge badge-dot" :class="availabilityClass(sat.available)" x-text="availabilityLabel(sat.available)"></span>
+                </div>
+
+                <div class="sat-chips" aria-label="Capabilities">
+                    <template x-for="cap in capabilities(sat)" :key="cap.key">
+                        <span class="badge" :class="cap.cls" x-text="cap.text"></span>
+                    </template>
+                </div>
+
+                <div class="sat-section">
+                    <div class="metric-label">Satellite entities</div>
+                    <p class="text-muted text-sm m-0" x-show="!sat.assist_satellites || sat.assist_satellites.length === 0">No assist satellite entity is listed for this device.</p>
+                    <div class="table-container-flush" x-show="sat.assist_satellites && sat.assist_satellites.length > 0">
+                        <table class="data-table data-table--stack">
+                            <thead>
+                                <tr>
+                                    <th>Entity</th>
+                                    <th>State</th>
+                                    <th>Timer agent</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="a in (sat.assist_satellites || [])" :key="a.entity_id">
+                                    <tr>
+                                        <td class="cell-title" data-label="Entity">
+                                            <div x-text="a.name || a.entity_id"></div>
+                                            <span class="sat-entity-id" x-text="a.entity_id"></span>
+                                        </td>
+                                        <td data-label="State">
+                                            <span class="badge" :class="stateClass(a.state, a.available)" x-text="stateLabel(a.state)"></span>
+                                        </td>
+                                        <td data-label="Timer agent">
+                                            <span class="badge badge-dot" :class="visClass(vis(a.visible_to, 'timer-agent'))" x-text="visLabel(vis(a.visible_to, 'timer-agent'))"></span>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="sat-section">
+                    <div class="metric-label">Media players</div>
+                    <p class="text-muted text-sm m-0" x-show="!sat.players || sat.players.length === 0">No media player is linked to this device or room.</p>
+                    <div class="table-container-flush" x-show="sat.players && sat.players.length > 0">
+                        <table class="data-table data-table--stack">
+                            <thead>
+                                <tr>
+                                    <th>Player</th>
+                                    <th>Relation</th>
+                                    <th>Platform</th>
+                                    <th>State</th>
+                                    <th>Media agent</th>
+                                    <th>Music agent</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="p in (sat.players || [])" :key="p.entity_id">
+                                    <tr>
+                                        <td class="cell-title" data-label="Player">
+                                            <div x-text="p.name || p.entity_id"></div>
+                                            <span class="sat-entity-id" x-text="p.entity_id"></span>
+                                        </td>
+                                        <td data-label="Relation" x-text="relationLabel(p)"></td>
+                                        <td data-label="Platform" x-text="p.platform || '-'"></td>
+                                        <td data-label="State">
+                                            <span class="badge" :class="stateClass(p.state, p.available)" x-text="stateLabel(p.state)"></span>
+                                        </td>
+                                        <td data-label="Media agent">
+                                            <span class="badge badge-dot" :class="visClass(vis(p.visible_to, 'media-agent'))" x-text="visLabel(vis(p.visible_to, 'media-agent'))"></span>
+                                        </td>
+                                        <td data-label="Music agent">
+                                            <span class="badge badge-dot" :class="visClass(vis(p.visible_to, 'music-agent'))" x-text="visLabel(vis(p.visible_to, 'music-agent'))"></span>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="sat-section" x-show="sat.assistant_volume && sat.assistant_volume.length > 0">
+                    <div class="metric-label">Assistant volume</div>
+                    <div class="table-container-flush">
+                        <table class="data-table data-table--stack">
+                            <thead>
+                                <tr>
+                                    <th>Control</th>
+                                    <th>Media agent</th>
+                                    <th>Music agent</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="v in (sat.assistant_volume || [])" :key="v.entity_id">
+                                    <tr>
+                                        <td class="cell-title" data-label="Control">
+                                            <div x-text="v.name || v.entity_id"></div>
+                                            <span class="sat-entity-id" x-text="v.entity_id"></span>
+                                        </td>
+                                        <td data-label="Media agent">
+                                            <span class="badge badge-dot" :class="visClass(vis(v.visible_to, 'media-agent'))" x-text="visLabel(vis(v.visible_to, 'media-agent'))"></span>
+                                        </td>
+                                        <td data-label="Music agent">
+                                            <span class="badge badge-dot" :class="visClass(vis(v.visible_to, 'music-agent'))" x-text="visLabel(vis(v.visible_to, 'music-agent'))"></span>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="sat-section">
+                    <div class="metric-label">Recent activity</div>
+                    <p class="sat-activity m-0" x-show="sat.activity == null">Activity unavailable</p>
+                    <div class="sat-activity" x-show="sat.activity != null">
+                        <div x-text="activityLastLine(sat.activity)"></div>
+                        <div class="text-muted" x-text="activityCountLine(sat.activity)"></div>
+                    </div>
+                </div>
+
+                <!-- Per-satellite settings area: a later step adds an edit form here (a .sat-section with its own header and actions). -->
+            </div>
+        </template>
+    </div>
+
+    <!-- Unlinked Music Assistant players -->
+    <div class="section-header mt-2xl">
+        <h2 class="section-title mt-0 mb-0">Music Assistant players without a device link</h2>
+        <span class="text-muted" x-show="loaded" x-text="unlinked.length + ' player(s)'"></span>
+    </div>
+    <p class="text-muted mb-md">
+        These Music Assistant players are not linked to any satellite device, so a satellite cannot treat them as its own player. Requests can still reach them by name or room.
+    </p>
+    <template x-if="loaded && unlinked.length === 0">
+        <div class="empty-state"><p>Every Music Assistant player is linked.</p></div>
+    </template>
+    <div class="table-container" x-show="unlinked.length > 0">
+        <table class="data-table data-table--stack">
+            <thead>
+                <tr>
+                    <th>Player</th>
+                    <th>Player ID</th>
+                    <th>Area</th>
+                    <th>Device</th>
+                    <th>Reason</th>
+                </tr>
+            </thead>
+            <tbody>
+                <template x-for="u in unlinked" :key="u.entity_id">
+                    <tr>
+                        <td class="cell-title" data-label="Player">
+                            <div x-text="u.name || u.entity_id"></div>
+                            <span class="sat-entity-id" x-text="u.entity_id"></span>
+                        </td>
+                        <td class="text-mono" data-label="Player ID" x-text="u.player_id || '-'"></td>
+                        <td data-label="Area" x-text="u.area_name || u.area_id || '-'"></td>
+                        <td data-label="Device" x-text="deviceLabel(u)"></td>
+                        <td data-label="Reason" x-text="reasonLabel(u)"></td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+function satellitesPage() {
+    var POLL_MS = 30000;
+    var UNLINKED_REASONS = {
+        source_hidden: 'Source player is hidden or disabled in Home Assistant',
+        source_not_registered: 'Source player is not in the entity registry',
+        mac_without_esphome_player: 'MAC address matches no ESPHome media player',
+        unrecognized_player_id: 'Player ID is neither a Home Assistant entity nor a MAC address'
+    };
+
+    return {
+        satellites: [],
+        unlinked: [],
+        registryLoaded: true,
+        loaded: false,
+        refreshing: false,
+        error: null,
+        updatedAt: '',
+        refreshInterval: null,
+        lastLoadMs: 0,
+        _started: false,
+        _onVisibility: null,
+
+        async init() {
+            if (this._started) return;
+            this._started = true;
+            await this.load();
+            this.refreshInterval = setInterval(() => {
+                if (!document.hidden) this.load();
+            }, POLL_MS);
+            this._onVisibility = () => {
+                if (!document.hidden && Date.now() - this.lastLoadMs >= POLL_MS) this.load();
+            };
+            document.addEventListener('visibilitychange', this._onVisibility);
+        },
+
+        destroy() {
+            if (this.refreshInterval) {
+                clearInterval(this.refreshInterval);
+                this.refreshInterval = null;
+            }
+            if (this._onVisibility) {
+                document.removeEventListener('visibilitychange', this._onVisibility);
+                this._onVisibility = null;
+            }
+            this._started = false;
+        },
+
+        async load() {
+            if (this.refreshing) return;
+            this.refreshing = true;
+            try {
+                var data = await window.dashboardApi.json('/api/admin/satellites');
+                this.satellites = Array.isArray(data.satellites) ? data.satellites : [];
+                this.unlinked = Array.isArray(data.unlinked_music_assistant_players)
+                    ? data.unlinked_music_assistant_players : [];
+                this.registryLoaded = data.registry_loaded !== false;
+                this.error = null;
+                this.loaded = true;
+                this.updatedAt = new Date().toLocaleTimeString();
+            } catch (e) {
+                if (e.code !== 'auth_expired') {
+                    this.error = 'Failed to load satellites' + (e.detail ? ': ' + e.detail : '.');
+                    console.error('Failed to load satellites', e);
+                }
+            } finally {
+                this.lastLoadMs = Date.now();
+                this.refreshing = false;
+            }
+        },
+
+        availabilityLabel(v) {
+            if (v === true) return 'Available';
+            if (v === false) return 'Unavailable';
+            return 'Unknown';
+        },
+
+        availabilityClass(v) {
+            if (v === true) return 'badge-green';
+            if (v === false) return 'badge-red';
+            return 'badge-muted';
+        },
+
+        capabilityValue(sat, field) {
+            var list = sat.assist_satellites || [];
+            if (list.some(function (a) { return a[field] === true; })) return true;
+            if (list.length === 0 || list.some(function (a) { return a[field] == null; })) return null;
+            return false;
+        },
+
+        capabilities(sat) {
+            var items = [
+                { key: 'announce', label: 'Announce', value: this.capabilityValue(sat, 'supports_announce') },
+                {
+                    key: 'start_conversation',
+                    label: 'Start conversation',
+                    value: this.capabilityValue(sat, 'supports_start_conversation')
+                },
+                {
+                    key: 'assistant_volume',
+                    label: 'Separate assistant volume',
+                    value: (sat.assistant_volume || []).length > 0
+                }
+            ];
+            return items.map(function (c) {
+                if (c.value === true) return { key: c.key, cls: 'badge-green', text: c.label };
+                if (c.value === false) return { key: c.key, cls: 'badge-muted', text: c.label + ': no' };
+                return { key: c.key, cls: 'badge-outline', text: c.label + ': unknown' };
+            });
+        },
+
+        vis(map, agent) {
+            if (!map || typeof map !== 'object') return null;
+            var v = map[agent];
+            return v === true || v === false ? v : null;
+        },
+
+        visLabel(v) {
+            if (v === true) return 'visible';
+            if (v === false) return 'hidden';
+            return 'unknown';
+        },
+
+        visClass(v) {
+            if (v === true) return 'badge-green';
+            if (v === false) return 'badge-yellow';
+            return 'badge-muted';
+        },
+
+        stateLabel(state) {
+            return state ? String(state) : 'unknown';
+        },
+
+        stateClass(state, available) {
+            if (available === false || state === 'unavailable') return 'badge-red';
+            if (state === 'playing') return 'badge-green';
+            return 'badge-muted';
+        },
+
+        relationLabel(p) {
+            if (p.relation === 'device') return 'On this device';
+            if (p.relation === 'music_assistant') {
+                return p.source_entity_id
+                    ? 'Music Assistant, linked to ' + p.source_entity_id
+                    : 'Music Assistant';
+            }
+            if (p.relation === 'room') return 'In this room';
+            return p.relation || '-';
+        },
+
+        relativeTime(ts) {
+            var then = new Date(ts).getTime();
+            if (isNaN(then)) return null;
+            var diffS = Math.max(0, Math.floor((Date.now() - then) / 1000));
+            if (diffS < 60) return diffS + 's ago';
+            if (diffS < 3600) return Math.floor(diffS / 60) + 'm ago';
+            if (diffS < 86400) return Math.floor(diffS / 3600) + 'h ago';
+            return Math.floor(diffS / 86400) + 'd ago';
+        },
+
+        activityLastLine(activity) {
+            if (!activity) return '';
+            var days = activity.window_days;
+            var rel = activity.last_at ? this.relativeTime(activity.last_at) : null;
+            if (!rel) return 'No requests in the last ' + days + ' days';
+            var line = 'Last request ' + rel;
+            if (typeof activity.last_duration_ms === 'number') {
+                line += ' (' + (activity.last_duration_ms / 1000).toFixed(1) + ' s)';
+            }
+            return line;
+        },
+
+        activityCountLine(activity) {
+            if (!activity) return '';
+            var turns = Number(activity.turns) || 0;
+            if (turns === 0 && !activity.last_at) return '';
+            return turns + (turns === 1 ? ' request' : ' requests') + ' in the last ' + activity.window_days + ' days';
+        },
+
+        deviceLabel(u) {
+            var parts = [u.manufacturer, u.model].filter(function (x) { return !!x; });
+            return parts.length ? parts.join(' ') : '-';
+        },
+
+        reasonLabel(u) {
+            if (u.reason === 'mac_ambiguous') {
+                var c = Array.isArray(u.candidates) ? u.candidates.join(', ') : '';
+                return 'MAC address matches several ESPHome players' + (c ? ': ' + c : '');
+            }
+            return UNLINKED_REASONS[u.reason] || u.reason || '-';
+        }
+    };
+}
+</script>
+{% endblock %}

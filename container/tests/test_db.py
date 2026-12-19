@@ -790,6 +790,35 @@ class TestTraceSummaryRepository:
         result = await TraceSummaryRepository.get("trace-lbl")
         assert result["label"] == "important"
 
+    async def test_activity_by_device_uses_window_newest_row_and_counts(self, db_repository):
+        rows = [
+            ("old", "dev1", 100.0, "-30 days"),
+            ("first", "dev1", 200.0, "-3 days"),
+            ("last", "dev1", None, "-1 hours"),
+            ("other", "dev2", 50.0, "-2 days"),
+            ("nodev", None, 10.0, "-1 days"),
+            ("ignored", "dev3", 10.0, "-1 days"),
+        ]
+        for trace_id, device_id, duration, _offset in rows:
+            await TraceSummaryRepository.create(
+                {"trace_id": trace_id, "device_id": device_id, "total_duration_ms": duration}
+            )
+        async with aiosqlite.connect(str(db_repository)) as db:
+            await db.executemany(
+                "UPDATE trace_summary SET created_at = datetime('now', ?) WHERE trace_id = ?",
+                [(row[3], row[0]) for row in rows],
+            )
+            await db.commit()
+        result = await TraceSummaryRepository.activity_by_device(["dev1", "dev2", "dev4", ""], days=7)
+        assert set(result) == {"dev1", "dev2"}
+        assert result["dev1"]["turns"] == 2
+        assert result["dev1"]["last_duration_ms"] is None
+        assert result["dev1"]["last_at"] > result["dev2"]["last_at"]
+        assert result["dev2"] == {"last_at": result["dev2"]["last_at"], "last_duration_ms": 50.0, "turns": 1}
+        wide = await TraceSummaryRepository.activity_by_device(["dev1"], days=60)
+        assert wide["dev1"]["turns"] == 3
+        assert await TraceSummaryRepository.activity_by_device([], days=7) == {}
+
     async def test_list_labels(self, db_repository):
         await TraceSummaryRepository.create(
             {

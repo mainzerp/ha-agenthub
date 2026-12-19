@@ -77,19 +77,27 @@ Live pipeline in board format — headings are columns, cards are
   `GET /api/admin/timers/satellites` and playback context for the LLM.
   SAT-07 isolates history, questions and approvals by device. Verify two
   Shows sharing a conversation ID can answer their own questions independently
-  and offline targets are skipped. Hardware untested. Next, review SAT-08
-  settings and remaining device associations.
+  and offline targets are skipped. Hardware untested. SAT-03 links are now
+  visible on `/dashboard/satellites`, including why a Music Assistant player
+  stayed unlinked. Next, add SAT-08 settings as one JSON profile per device
+  (see Decisions), starting with a preferred player once the page has been
+  checked against the Shows.
   [Scope and priorities for all seven packages](satellites.md)
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,
   an explicit remote player and ambiguous local players. Hardware untested.
-  Next, review unlinked Sendspin players, transfers and group changes.
+  Unlinked Sendspin and Music Assistant players are listed with a reason on
+  `/dashboard/satellites`. Next, check that list with the Shows, then review
+  transfers and group changes.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.
   Repeat with an unknown speaker and after five minutes. Verify no carryover
-  in either case. Hardware untested. Next, expose read-only satellite diagnostics.
+  in either case. Hardware untested. DASH-01/02/03 built, not yet checked by
+  the owner: open `/dashboard/satellites` and confirm each Show appears with
+  its room, availability, capabilities, players, agent visibility and recent
+  requests. Next, profile editing on that page (DASH-04/05).
 
 ## Testing
 

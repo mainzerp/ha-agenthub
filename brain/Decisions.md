@@ -4,6 +4,17 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-19 — Store per-satellite settings as one JSON profile per device
+
+SAT-08 needs settings per Assist satellite, and the roadmap adds fields over
+time (preferred player, response length, quiet hours, display profile). Keep one
+row per HA device ID with a JSON profile validated by a typed model, so a new
+field needs no migration. Dynamic keys in the global settings table would
+outlive removed devices and bypass per-field validation. Add a field only together
+with the code that reads it. Ship the read-only satellite overview with player
+link diagnostics first: real registry data shows whether automatic Sendspin and
+Music Assistant links fail before any manual association is built.
+
 ## 2026-12-19 — Allow short informational continuations across devices
 
 The owner wants to continue a topic after walking to another Show. Give the

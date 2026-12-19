@@ -551,6 +551,11 @@ request has priority over this history (`app/agents/turn_scope.py`):
 - Satellite player actions bypass action caching. Existing `media_player`
   entries are skipped for satellite requests and for unknown device links.
   Routing cache lookups remain independent.
+- The registry parse also records why a visible Music Assistant player has no
+  HA counterpart (`EntityRegistryInfo.media_player_link_issues`). Only
+  `GET /api/admin/satellites` and the Satellites dashboard page read it; the
+  voice path does not. That endpoint reuses the cached registry and adds one
+  state read and one trace query per page load.
 
 ### Voice Follow-Up Questions
 

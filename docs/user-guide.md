@@ -37,7 +37,7 @@ After setup, the dashboard is available at `/dashboard/`. The left sidebar is or
 |-------|---------|-------|
 | **Operate** | Day-to-day monitoring and testing | Overview, Chat, System Health, Analytics, Traces, Logs |
 | **Configure** | Agent and runtime configuration | Agents, Custom Agents, Personality, Entity Index, MCP Servers, Plugins |
-| **Domain Data** | Home Assistant entity mappings, schedules and voice profiles | Send Devices, Timers, Calendar, Persons, Voice Profiles |
+| **Domain Data** | Home Assistant entity mappings, satellites, schedules and voice profiles | Send Devices, Satellites, Timers, Calendar, Persons, Voice Profiles |
 | **Performance** | Cache inspection and tuning | Cache |
 | **System** | Advanced runtime settings | Settings |
 
@@ -235,6 +235,16 @@ The **Send Devices** page at `/dashboard/send-devices` maps notification targets
 - The display name is found inside your phrasing ("send Laura Handy the shopping list"), ignoring case, accents, and punctuation. Names in any script (for example Cyrillic or Greek) work. Only the display name is matched, not aliases.
 - If one device name is part of another ("Laura" and "Laura Handy"), the longer name wins. If the request names two different devices ("send a message from Patric to Anna"), nothing is sent; the same applies to two devices whose names match equally well, so give each device a distinct name.
 - A dictated message ("send Anna the message: I am running late") keeps your wording, but is formatted for the channel: a phone notification has markdown removed, and a satellite announcement is condensed to a few sentences and names the sender when known. A phone mapping can also be linked to a person (**Linked Person**).
+
+### Satellites
+
+The **Satellites** page at `/dashboard/satellites` shows what AgentHub knows about each Home Assistant Assist satellite, for example an Echo Show running ESPHome firmware. It is read-only and refreshes every 30 seconds while the tab is visible. Each device that has an `assist_satellite` entity gets a card with:
+
+- Its room, availability and capabilities: announcements, starting a conversation, and a separate assistant volume.
+- The media players a voice request from this device considers local: players on the same device, Music Assistant players linked to one of them, and other players in the same room. Each shows its state and whether the media and music agents may see it.
+- The ESPHome Assistant Volume control, if the device has one, and the requests from this device in the last 7 days with the time of the newest one.
+
+Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason. Such a player is never treated as a satellite's own player; voice requests can still reach it by name or room.
 
 ### Timers
 

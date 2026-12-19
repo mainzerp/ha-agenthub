@@ -1,0 +1,64 @@
+/* Page-specific styles for satellites */
+
+.sat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr));
+    gap: 1rem;
+    align-items: start;
+    margin-bottom: 1.5rem;
+}
+
+.sat-grid > .card {
+    min-width: 0;
+}
+
+.sat-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.sat-name {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--color-light);
+}
+
+.sat-area {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    color: var(--color-fog);
+}
+
+.sat-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 0.75rem;
+}
+
+.sat-section {
+    margin-top: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.sat-section > .metric-label {
+    margin-bottom: 0.5rem;
+}
+
+.sat-entity-id {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--color-dust);
+    overflow-wrap: anywhere;
+}
+
+.sat-activity {
+    font-size: 0.8125rem;
+    color: var(--color-mist);
+}

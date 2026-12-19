@@ -10,6 +10,9 @@ from typing import Any
 
 from app.db.schema import get_db_read, get_db_write
 
+# Device ids per ``activity_by_device`` statement (well below SQLite's bound-parameter limit).
+_ACTIVITY_DEVICE_CHUNK = 500
+
 
 class TraceDateValidationError(ValueError):
     """An exact date-only trace bound is invalid or cannot be advanced."""
@@ -396,3 +399,39 @@ class TraceSummaryRepository:
                 "UPDATE trace_summary SET total_duration_ms = ? WHERE trace_id = ?",
                 (duration_ms, trace_id),
             )
+
+    @staticmethod
+    async def activity_by_device(device_ids: list[str], days: int = 7) -> dict[str, dict[str, Any]]:
+        """Return recent turn activity per originating device.
+
+        The time window on the indexed ``created_at`` column is applied first;
+        only devices with at least one turn in the window appear in the result.
+        Each value holds ``last_at`` (raw stored ``created_at``, UTC),
+        ``last_duration_ms`` (``total_duration_ms`` of that newest turn, or
+        None) and ``turns`` (turn count in the window).
+        """
+        wanted = sorted({d for d in device_ids if isinstance(d, str) and d})
+        result: dict[str, dict[str, Any]] = {}
+        window = f"-{int(days)} days"
+        async with get_db_read() as db:
+            for start in range(0, len(wanted), _ACTIVITY_DEVICE_CHUNK):
+                chunk = wanted[start : start + _ACTIVITY_DEVICE_CHUNK]
+                marks = ",".join("?" * len(chunk))
+                cursor = await db.execute(
+                    "SELECT device_id, created_at, total_duration_ms, turns FROM ("
+                    "SELECT device_id, created_at, total_duration_ms, "
+                    "ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at DESC, id DESC) AS rn, "
+                    "COUNT(*) OVER (PARTITION BY device_id) AS turns "
+                    "FROM trace_summary "
+                    f"WHERE created_at >= datetime('now', ?) AND device_id IN ({marks})"
+                    ") WHERE rn = 1",
+                    (window, *chunk),
+                )
+                for row in await cursor.fetchall():
+                    duration = row[2]
+                    result[row[0]] = {
+                        "last_at": row[1],
+                        "last_duration_ms": float(duration) if isinstance(duration, (int, float)) else None,
+                        "turns": int(row[3]),
+                    }
+        return result

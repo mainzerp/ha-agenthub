@@ -95,6 +95,11 @@ class TestDashboardLoginRequired:
         resp = await no_session_client.get("/dashboard/logs")
         assert resp.status_code == 303
 
+    async def test_satellites_page_requires_auth(self, no_session_client: httpx.AsyncClient):
+        resp = await no_session_client.get("/dashboard/satellites")
+        assert resp.status_code == 303
+        assert "/dashboard/login" in resp.headers.get("location", "")
+
     async def test_login_page_accessible_without_session(self, no_session_client: httpx.AsyncClient):
         resp = await no_session_client.get("/dashboard/login")
         assert resp.status_code == 200
@@ -173,6 +178,11 @@ class TestDashboardPageAccessibility:
 
     async def test_timers_page(self, dashboard_client: httpx.AsyncClient):
         resp = await dashboard_client.get("/dashboard/timers")
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers.get("content-type", "")
+
+    async def test_satellites_page(self, dashboard_client: httpx.AsyncClient):
+        resp = await dashboard_client.get("/dashboard/satellites")
         assert resp.status_code == 200
         assert "text/html" in resp.headers.get("content-type", "")
 
@@ -371,6 +381,40 @@ class TestDashboardTemplateRendering:
         assert "Timer Pool" not in html
         assert "Pending Delayed Tasks" not in html
 
+    async def test_satellites_page_renders_markers(self, dashboard_client: httpx.AsyncClient):
+        resp = await dashboard_client.get("/dashboard/satellites")
+        html = resp.text
+        assert 'x-data="satellitesPage()"' in html
+        assert "window.dashboardApi.json('/api/admin/satellites')" in html
+        assert "pages/satellites.css" in html
+        assert "Music Assistant players without a device link" in html
+        assert "Every Music Assistant player is linked." in html
+        assert "No media player is linked to this device or room." in html
+        assert "entity registry is not loaded yet" in html
+        assert "Activity unavailable" in html
+        assert "x-html" not in html
+        assert "fetch(" not in html
+
+    async def test_satellites_page_nav_entry_before_timers(self, dashboard_client: httpx.AsyncClient):
+        resp = await dashboard_client.get("/dashboard/satellites")
+        html = resp.text
+        sat_idx = html.find('href="/dashboard/satellites"')
+        timers_idx = html.find('href="/dashboard/timers"')
+        assert sat_idx != -1
+        assert timers_idx != -1
+        assert sat_idx < timers_idx
+        assert 'aria-current="page"' in html[sat_idx : sat_idx + 200]
+
+    def test_satellites_nav_item_in_domain_data_group(self):
+        from app.dashboard.nav_config import NAV_GROUPS
+
+        group = next(g for g in NAV_GROUPS if g["key"] == "domain_data")
+        keys = [item["key"] for item in group["items"]]
+        assert keys.index("satellites") + 1 == keys.index("timers")
+        item = group["items"][keys.index("satellites")]
+        assert item["href"] == "/dashboard/satellites"
+        assert item["icon_id"] == "speaker"
+
     async def test_logs_page_contains_alpine_component(self, dashboard_client: httpx.AsyncClient):
         resp = await dashboard_client.get("/dashboard/logs")
         html = resp.text
@@ -418,7 +462,7 @@ class TestDashboardTemplateRendering:
 
     def test_dashboard_polling_templates_clear_refresh_interval(self):
         template_dir = Path(__file__).resolve().parents[1] / "app" / "dashboard" / "templates"
-        for template_name in ("overview.html", "system_health.html", "timers.html"):
+        for template_name in ("overview.html", "system_health.html", "timers.html", "satellites.html"):
             html = (template_dir / template_name).read_text(encoding="utf-8")
             assert "clearInterval(this.refreshInterval)" in html
 

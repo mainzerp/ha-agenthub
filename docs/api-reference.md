@@ -1047,6 +1047,14 @@ Auth: admin session. See also `/api/admin/agents` (above) and
 
 Auth: admin session.
 
+## Admin -- Satellites
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/admin/satellites` | Read-only overview of Assist satellites for the Satellites page. Returns `{"registry_loaded", "satellites": [...], "unlinked_music_assistant_players": [...]}`. `registry_loaded` is `false` until the HA entity registry has loaded once. One `satellites` entry per HA device that owns a visible `assist_satellite` entity, sorted by name: `device_id`, `name` (device name, else the ID), `area_id` (the satellite entity's area, else the device's), `area_name`, nullable `available` (`true` when any satellite entity is available, `false` when all are unavailable), `assist_satellites` (`entity_id`, `name`, `state`, nullable `available`, `supports_announce`, `supports_start_conversation`, `visible_to` with `timer-agent`), `players` (`entity_id`, `name`, `platform`, `state`, nullable `available`, `relation`, `source_entity_id`, `visible_to` with `media-agent` and `music-agent`), `assistant_volume` (ESPHome Assistant Volume numbers on the device: `entity_id`, `name`, `visible_to`) and `activity` (`last_at` as ISO 8601 UTC, `last_duration_ms`, `turns`, `window_days` = 7, from `trace_summary`; `null` when the query fails). `relation` is `device` (on the satellite's device), `music_assistant` (a Music Assistant player linked to a player of the device, named in `source_entity_id`) or `room` (another indexed player in the satellite's area). `unlinked_music_assistant_players` lists visible Music Assistant players that are neither linked to an HA player nor on a satellite device: `entity_id`, `name`, `player_id` (registry unique ID), `reason`, `candidates`, `device_id`, `area_id`, `area_name`, `manufacturer`, `model`. `reason` is `source_hidden`, `source_not_registered`, `mac_ambiguous` (`candidates` lists the ESPHome players sharing the MAC), `mac_without_esphome_player` or `unrecognized_player_id`. `null` means unknown; HA, index and database failures degrade fields instead of failing the request. |
+
+Auth: admin session.
+
 ## Admin -- Voice profiles
 
 | Method | Path | Purpose |

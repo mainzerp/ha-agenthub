@@ -241,6 +241,15 @@ async def entity_visibility_page(
     return RedirectResponse(url=url, status_code=301)
 
 
+@router.get("/satellites", response_class=HTMLResponse)
+async def satellites_page(
+    request: Request,
+    _session: dict = Depends(require_admin_session_redirect),
+):
+    """Assist satellites overview page."""
+    return _render_dashboard(request, "satellites.html")
+
+
 @router.get("/timers", response_class=HTMLResponse)
 async def timers_page(
     request: Request,

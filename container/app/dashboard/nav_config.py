@@ -35,6 +35,7 @@ NAV_GROUPS = [
         "label": "Domain Data",
         "items": [
             {"key": "send_devices", "label": "Send Devices", "href": "/dashboard/send-devices", "icon_id": "send"},
+            {"key": "satellites", "label": "Satellites", "href": "/dashboard/satellites", "icon_id": "speaker"},
             {"key": "timers", "label": "Timers", "href": "/dashboard/timers", "icon_id": "clock"},
             {"key": "calendar", "label": "Calendar", "href": "/dashboard/calendar", "icon_id": "calendar"},
             {"key": "persons", "label": "Persons", "href": "/dashboard/persons", "icon_id": "user"},
