@@ -6,6 +6,29 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
+- Satellites 2/7 — Voice performance and reliability · priority: P1 · area: voice
+  Measure latency per stage and device, optimise streaming and follow-ups.
+  Next, trace concurrent requests and compare time to speech with and without
+  display support. Verify one response and at most one follow-up per request.
+- Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
+  Route each timer to one owner. Check native HA timer support first.
+  Verify two named countdowns, pause, extend and stop on the intended Show,
+  with one alert per expiry and scheduled reminders still working.
+- Satellites 4/7 — Announcements and intercom · priority: P1 · area: voice
+  Deliver messages, Drop In and questions to permitted rooms. Next, check
+  supported actions. Verify refusal in quiet rooms and answers at the origin.
+- Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
+  Link ESPHome and Music Assistant players. Verify local playback, transfer,
+  group changes and independent voice volume across two rooms.
+- Satellites 6/7 — Native display integration · priority: P1 · area: integration
+  Derive optional cards from executed results. Check support for
+  [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177) first.
+  Verify a card reaches only the requesting Show and speech still works
+  without display support or when delivery fails.
+- Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
+  Expose detected devices and profiles. Start with read-only diagnostics.
+  Verify offline devices, private history isolation and authorised continuity
+  between rooms. See [scope and optional Echo features](satellites.md).
 
 - Tech-debt and stability hardening · priority: P1 · area: core
   Outcome: daily-driver reliability protected; known debt burned down.
@@ -52,6 +75,18 @@ Live pipeline in board format — headings are columns, cards are
   German voice input once HA exposes the stream.
 
 ## In Progress
+
+- Satellites 1/7 — Satellite context and discovery · priority: P1 · area: voice
+  Associate Assist satellites with devices, areas and available features.
+  First slice implemented locally (SAT-01/03 partial, SAT-06). The registry
+  links satellites and players to devices for timer targeting and delivery.
+  The bridge separates concurrent requests by device. Regression checks in
+  `test_entity_registry_devices.py`, `test_background_announcements.py`,
+  `test_device_executor_fixes.py` and `TestBridgeWaiterOwnership` passed.
+  Next, derive capabilities and availability, then room and device defaults,
+  conversation scope and profiles. Verify identical turns on two real Shows
+  reach their own rooms and a timer rings only at its origin. Hardware untested.
+  [Scope and priorities for all seven packages](satellites.md)
 
 ## Testing
 

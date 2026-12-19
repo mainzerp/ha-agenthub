@@ -156,6 +156,10 @@ def _supports_method(obj: Any, method_name: str) -> bool:
 async def _resolve_device_id_for_entity(ha_client: Any, entity_id: str) -> str | None:
     if not entity_id:
         return None
+    lookup = getattr(ha_client, "cached_device_id_for_entity", None)
+    device_id = lookup(entity_id) if callable(lookup) else None
+    if isinstance(device_id, str) and device_id:
+        return device_id
     template = "{{ device_id('" + entity_id + "') }}"
     rendered: str | None = None
     try:

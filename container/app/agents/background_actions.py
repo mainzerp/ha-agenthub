@@ -1060,48 +1060,31 @@ async def _resolve_media_player_from_origin_device(
     ha_client: Any,
     origin_device_id: str | None,
 ) -> str | None:
-    origin_device_id = _validate_ha_device_id(origin_device_id)
-    if not origin_device_id:
-        return None
-    template = "{{ expand(device_entities('" + origin_device_id + "')) | map(attribute='entity_id') | join(',') }}"
-    rendered: str | None = None
-    try:
-        if hasattr(ha_client, "render_template"):
-            rendered = await ha_client.render_template(template)
-        else:
-            client = getattr(ha_client, "_client", None)
-            if client is None:
-                return None
-            resp = await client.post("/api/template", json={"template": template})
-            resp.raise_for_status()
-            rendered = (resp.text or "").strip()
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        logger.debug(
-            "Failed to resolve media_player from origin device %s",
-            origin_device_id,
-            exc_info=True,
-        )
-        return None
-
-    if not rendered:
-        return None
-
-    candidates = [item.strip() for item in rendered.split(",") if item and item.strip()]
-    for candidate in candidates:
-        if candidate.startswith("media_player."):
-            return candidate
-    return None
+    return await _resolve_origin_entity(ha_client, origin_device_id, "media_player")
 
 
 async def _resolve_satellite_from_origin_device(
     ha_client: Any,
     origin_device_id: str | None,
 ) -> str | None:
+    return await _resolve_origin_entity(ha_client, origin_device_id, "assist_satellite")
+
+
+async def _resolve_origin_entity(ha_client: Any, origin_device_id: str | None, domain: str) -> str | None:
+    """Find a unique device link. The caller still checks visibility before delivery."""
     origin_device_id = _validate_ha_device_id(origin_device_id)
     if not origin_device_id:
         return None
+    lookup = getattr(ha_client, "cached_entities_for_device", None)
+    entities = lookup(origin_device_id) if callable(lookup) else None
+    if not isinstance(entities, tuple):
+        entities = await _fetch_origin_entities(ha_client, origin_device_id)
+    matches = [entity_id for entity_id in entities if entity_id.startswith(f"{domain}.")]
+    return matches[0] if len(matches) == 1 else None
+
+
+async def _fetch_origin_entities(ha_client: Any, origin_device_id: str) -> tuple[str, ...]:
+    """Use HA's template helper while the registry snapshot is unavailable."""
     template = "{{ expand(device_entities('" + origin_device_id + "')) | map(attribute='entity_id') | join(',') }}"
     rendered: str | None = None
     try:
@@ -1110,28 +1093,16 @@ async def _resolve_satellite_from_origin_device(
         else:
             client = getattr(ha_client, "_client", None)
             if client is None:
-                return None
+                return ()
             resp = await client.post("/api/template", json={"template": template})
             resp.raise_for_status()
-            rendered = (resp.text or "").strip()
+            rendered = resp.text
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.debug(
-            "Failed to resolve assist_satellite from origin device %s",
-            origin_device_id,
-            exc_info=True,
-        )
-        return None
-
-    if not rendered:
-        return None
-
-    candidates = [item.strip() for item in rendered.split(",") if item and item.strip()]
-    for candidate in candidates:
-        if candidate.startswith("assist_satellite."):
-            return candidate
-    return None
+        logger.debug("Failed to resolve entities from origin device %s", origin_device_id, exc_info=True)
+        return ()
+    return tuple(item.strip() for item in (rendered or "").split(",") if item.strip())
 
 
 async def _resolve_media_player_from_area(

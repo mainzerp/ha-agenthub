@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-19 — Native satellite support through Home Assistant
+
+Use HA device and entity metadata for satellite context. Keep speech independent
+of display delivery. The owner wants to avoid Kiosk Satellite on the Shows for
+performance reasons. The Echo plugin SDK currently offers no drawing capability,
+so evaluate optional native HA cards before adding any on-device software.
+See [satellite scope](satellites.md).
+
 ## 2026-11-29 — tooling: Gortex replaces jcodemunch for code navigation
 
 - **Agents and subagents navigate code with the Gortex MCP server, not jcodemunch.** Setup is machine-wide: MCP

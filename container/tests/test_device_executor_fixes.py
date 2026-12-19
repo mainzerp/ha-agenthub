@@ -823,6 +823,23 @@ class TestSatelliteTargeting:
         assert error is not None and error.code == "not_found"
 
     @pytest.mark.asyncio
+    async def test_visible_satellite_uses_registry_device_and_index_area(self):
+        entry = _SatEntry("assist_satellite.office", "Office", area="office", area_name="Office")
+        index = MagicMock()
+        index.list_entries_async = AsyncMock(return_value=[entry])
+        ha = MagicMock()
+        ha.cached_device_id_for_entity.return_value = "origin"
+        ha.render_template = AsyncMock(return_value="other")
+        target, error = await satellite_targeting.resolve_satellite_target_name(
+            "Office", entity_index=index, ha_client=ha, agent_id="timer-agent"
+        )
+        assert error is None
+        assert target is not None
+        assert (target.device_id, target.area_id, target.area_name) == ("origin", "office", "Office")
+        ha.cached_device_id_for_entity.assert_called_once_with("assist_satellite.office")
+        ha.render_template.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_visible_satellite_is_resolved(self):
         index = MagicMock()
         index.list_entries_async = AsyncMock(return_value=[_SatEntry("assist_satellite.kitchen", "Kitchen")])

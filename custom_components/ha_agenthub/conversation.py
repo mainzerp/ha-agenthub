@@ -115,6 +115,9 @@ class _WsNotDeliveredError(Exception):
     """
 
 
+_BridgeKey = tuple[str, str, str]
+
+
 @dataclass(slots=True)
 class _BridgeState:
     """One backend request and the callers currently observing it."""
@@ -312,8 +315,7 @@ class HaAgentHubConversationEntity(
         self._ws_idle_reader_enabled = False
         self._idle_reader_task: asyncio.Task[None] | None = None
         self._idle_reader_ws: aiohttp.ClientWebSocketResponse | None = None
-        # Coalesce parallel HA calls with the same conversation_id + text (duplicate
-        # pipeline invocations or WS+REST overlap) into a single bridge request.
+        # Identical requests from different satellites can target different rooms.
         self._coalesce_lock = asyncio.Lock()
         self._bridge_shutdown = False
         # FLOW-COALESCE-1 (P2-3): each value records start time, task, and
@@ -322,7 +324,7 @@ class HaAgentHubConversationEntity(
         # that arrives after the original response was already rendered --
         # without it we would short-circuit the second request onto the
         # first completed task forever.
-        self._inflight_bridge: dict[tuple[str, str], _BridgeState] = {}
+        self._inflight_bridge: dict[_BridgeKey, _BridgeState] = {}
         # Keep every request alive here, including an older request replaced
         # under the same coalescing key after the time window expires.
         self._bridge_tasks: set[asyncio.Task[Any]] = set()
@@ -627,10 +629,9 @@ class HaAgentHubConversationEntity(
         run *outside* the lock to avoid serializing fallback traffic
         behind a hung WS send.
 
-        Duplicate invocations with the same ``conversation_id`` and user
-        text are coalesced so only one WebSocket/REST round-trip runs;
-        this matches traces where the container saw two identical turns
-        back-to-back from production HA setups. Coalesced duplicates share
+        Duplicate invocations with the same ``conversation_id``, ``device_id``
+        and user text share one WebSocket/REST round-trip. Missing device ids
+        match only other missing device ids. Coalesced duplicates share
         the first invocation's ``chat_log`` (same conversation_id by
         construction), so streamed content lands in that chat log. A
         coalesced caller's own chat-log copy stays unchanged; HA core
@@ -656,7 +657,7 @@ class HaAgentHubConversationEntity(
             )
             # The coalescing key uses the caller-supplied id: duplicate
             # invocations without an id get distinct HA session ids.
-            key = (cid, text)
+            key = (cid, text, device_id or "")
 
             async with self._coalesce_lock:
                 if getattr(self, "_bridge_shutdown", False):
@@ -682,7 +683,7 @@ class HaAgentHubConversationEntity(
                 state.waiters += 1
             if state is existing:
                 logger.info(
-                    "HA-AgentHub: coalescing duplicate request (same conversation + text) onto in-flight bridge"
+                    "HA-AgentHub: coalescing duplicate request (same conversation, text and device) onto in-flight bridge"
                 )
             try:
                 # A pipeline cancellation only removes this waiter. The
@@ -710,7 +711,7 @@ class HaAgentHubConversationEntity(
             return
 
     async def _release_bridge_waiter(
-        self, key: tuple[str, str], state: _BridgeState
+        self, key: _BridgeKey, state: _BridgeState
     ) -> None:
         """Drop one observer and cancel an unobserved request if it is last."""
         cancel_task = False
@@ -731,7 +732,7 @@ class HaAgentHubConversationEntity(
     async def _async_bridge_with_cleanup(
         self,
         user_input: conversation.ConversationInput,
-        key: tuple[str, str],
+        key: _BridgeKey,
         chat_log: conversation.ChatLog,
     ) -> conversation.ConversationResult:
         task = asyncio.current_task()

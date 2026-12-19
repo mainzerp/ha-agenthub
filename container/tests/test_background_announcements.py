@@ -85,6 +85,53 @@ class TestAnnounceFailureFallback:
 
 
 class TestVisibleTargeting:
+    async def test_cached_origin_beats_other_satellite_in_same_area(self, visible):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = ("assist_satellite.z", "media_player.z")
+        ha.render_template = AsyncMock(return_value="")
+        index = MagicMock()
+        index.list_entries_async = AsyncMock(
+            return_value=[SimpleNamespace(entity_id="assist_satellite.a", area="hall")]
+        )
+
+        targets = await ba._resolve_notification_audio_target(
+            ha, media_player=None, origin_device_id="origin", area="hall", entity_index=index, kind_label="Timer"
+        )
+        assert targets == ("assist_satellite.z", None)
+        visible.assert_awaited_once_with("timer-agent", "assist_satellite.z", index)
+        player = await ba._resolve_timer_playback_target(ha, origin_device_id="origin", area="hall", entity_index=index)
+        assert player == "media_player.z"
+        ha.cached_entities_for_device.assert_called_with("origin")
+        ha.render_template.assert_not_awaited()
+        index.list_entries_async.assert_not_awaited()
+
+    async def test_cached_entities_still_require_visibility(self):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = ("assist_satellite.k", "media_player.k")
+        ha.render_template = AsyncMock(return_value="")
+        with patch.object(ba, "entity_is_visible", new=AsyncMock(return_value=False)) as check:
+            targets = await ba._resolve_notification_audio_target(
+                ha, media_player=None, origin_device_id="origin", area=None, kind_label="Timer"
+            )
+        assert targets == (None, None)
+        assert [call.args[1] for call in check.await_args_list] == ["assist_satellite.k", "media_player.k"]
+        ha.render_template.assert_not_awaited()
+
+    @pytest.mark.parametrize("entities", [(), ("media_player.a", "media_player.b")])
+    async def test_no_unique_cached_origin_player(self, entities):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = entities
+        ha.render_template = AsyncMock(return_value="media_player.a")
+        assert await ba._resolve_media_player_from_origin_device(ha, "origin") is None
+        ha.render_template.assert_not_awaited()
+
+    async def test_cold_registry_uses_existing_device_lookup(self):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = None
+        ha.render_template = AsyncMock(return_value="media_player.hall,assist_satellite.hall")
+        assert await ba._resolve_satellite_from_origin_device(ha, "origin") == "assist_satellite.hall"
+        ha.render_template.assert_awaited_once()
+
     async def test_area_scan_skips_invisible_and_is_deterministic(self):
         entries = [
             SimpleNamespace(entity_id="media_player.z_speaker", area="kitchen"),

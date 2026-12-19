@@ -2439,6 +2439,41 @@ class TestBridgeWaiterOwnership:
         return user_input
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("first_device", "second_device", "requests"),
+        [
+            ("kitchen", "office", 2),
+            (None, "office", 2),
+            ("kitchen", "kitchen", 1),
+            (None, None, 1),
+        ],
+    )
+    async def test_coalescing_respects_device_id(
+        self, first_device, second_device, requests
+    ):
+        entity = self._make_entity()
+        first = self._user_input()
+        second = self._user_input()
+        first.conversation_id = second.conversation_id = None
+        first.device_id = first_device
+        second.device_id = second_device
+
+        async def _bridge(user_input, _chat_log):
+            await asyncio.sleep(0)
+            return user_input.device_id
+
+        entity._async_bridge_to_container = AsyncMock(side_effect=_bridge)
+        results = await asyncio.gather(
+            entity._async_handle_message(first, _FakeChatLog()),
+            entity._async_handle_message(second, _FakeChatLog()),
+        )
+
+        assert results == [first_device, second_device]
+        assert entity._async_bridge_to_container.await_count == requests
+        assert not entity._inflight_bridge
+        assert not entity._bridge_tasks
+
+    @pytest.mark.asyncio
     async def test_cancelled_waiter_does_not_cancel_shared_request(self):
         entity = self._make_entity()
         started = asyncio.Event()

@@ -782,11 +782,36 @@ class HARestClient:
         """
         return self._last_entity_registry is not None
 
+    def cached_device_id_for_entity(self, entity_id: str) -> str | None:
+        """Read a satellite or media player's device from the unexpired registry snapshot.
+
+        Callers must still check agent visibility for the current turn.
+        """
+        registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
+        if registry is None or entity_id in registry.hidden_ids:
+            return None
+        return registry.device_ids.get(entity_id)
+
+    def cached_entities_for_device(self, device_id: str) -> tuple[str, ...] | None:
+        """Return satellite and media player IDs for a device, pending agent visibility checks.
+
+        None means no current device links are cached. An empty tuple means
+        the snapshot has device links but none for this device.
+        """
+        registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
+        if registry is None or not registry.device_ids:
+            return None
+        return tuple(
+            sorted(
+                eid for eid, did in registry.device_ids.items() if did == device_id and eid not in registry.hidden_ids
+            )
+        )
+
     async def get_entity_registry(self) -> EntityRegistryInfo:
-        """Return hidden/disabled ids and own entity names from HA's entity registry.
+        """Return visibility, names, categories and device links from HA's entity registry.
 
         HA only exposes the entity registry via WebSocket
-        (``config/entity_registry/list``), so one WS round trip serves both.
+        (``config/entity_registry/list``), so one WS round trip serves all views.
         A success is cached for the registry TTL (dropped by
         :meth:`clear_area_registry_cache` on registry events) and kept as
         last-good. A failed or unavailable fetch is not cached and returns

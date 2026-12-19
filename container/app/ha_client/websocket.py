@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,12 +33,15 @@ class EntityRegistryInfo:
     entity_id -> ``config`` / ``diagnostic`` (other entities are absent).
     ``entity_ids``: every registry entity that is neither hidden nor
     disabled (the ids whose aliases ``get_entity_aliases`` reads).
+    ``device_ids``: visible Assist satellites and media players mapped
+    to their HA devices.
     """
 
     hidden_ids: frozenset[str] = frozenset()
     user_names: dict[str, str] = field(default_factory=dict)
     entity_categories: dict[str, str] = field(default_factory=dict)
     entity_ids: frozenset[str] = frozenset()
+    device_ids: dict[str, str] = field(default_factory=dict)
 
 
 # Registry entity categories that mark configuration and diagnostic entities
@@ -50,11 +54,12 @@ ENTITY_REGISTRY_ENTRIES_BATCH = 500
 
 
 def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
-    """Extract hidden/disabled ids, own entity names and entity categories from registry list rows."""
+    """Extract visibility, names, categories and playback device links from registry list rows."""
     hidden: set[str] = set()
     visible: set[str] = set()
     user_names: dict[str, str] = {}
     categories: dict[str, str] = {}
+    device_ids: dict[str, str] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -65,6 +70,14 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
             hidden.add(eid)
         else:
             visible.add(eid)
+            if eid.startswith(("assist_satellite.", "media_player.")):
+                device_id = row.get("device_id")
+                if (
+                    isinstance(device_id, str)
+                    and re.fullmatch(r"[a-zA-Z0-9_-]+", device_id)
+                    and re.fullmatch(r"[a-z0-9_]+", eid.partition(".")[2])
+                ):
+                    device_ids[eid] = device_id
         for key in ("name", "original_name"):
             name = row.get(key)
             if isinstance(name, str) and name.strip():
@@ -78,6 +91,7 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
         user_names=user_names,
         entity_categories=categories,
         entity_ids=frozenset(visible),
+        device_ids=device_ids,
     )
 
 

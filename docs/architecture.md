@@ -487,6 +487,19 @@ request has priority over this history (`app/agents/turn_scope.py`):
   `prompts/orchestrator.txt` classifies a self-contained final message on
   its own and uses history only to resolve explicit references.
 
+### Satellite device context
+
+- The HA bridge shares an in-flight turn for up to 250 ms when caller-supplied
+  conversation ID, trimmed text and device ID match. Missing device IDs match
+  only other missing IDs. Conversation history remains keyed by conversation ID.
+- The container caches device links for visible `assist_satellite` and
+  `media_player` entities during the regular HA entity registry refresh.
+  Named timer targets reuse the cached device ID when present. Announcement
+  delivery uses a unique link per domain on the originating device, then the
+  existing room fallback. The timer agent's visibility rules apply at delivery.
+- Registry invalidation or expiry discards the cached links for targeting.
+  Without a usable snapshot the origin lookup uses HA's template helper.
+
 ### Voice Follow-Up Questions
 
 When a turn ends in a clarifying question (entity not found, ambiguous
