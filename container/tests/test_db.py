@@ -1583,6 +1583,35 @@ class TestRewriteAgentReasoningEffortDefault:
 
 
 class TestSessionMemoryRepositories:
+    async def test_history_scopes_turns_by_device_and_preserves_admin_detail(self, db_repository):
+        await ConversationRepository.insert("shared", "first", device_id="left")
+        await ConversationRepository.insert("shared", "second", device_id="right")
+        await ConversationRepository.insert("shared", "unscoped")
+        await ConversationRepository.insert("other", "unrelated", device_id="left")
+
+        for device_id, text in (("left", "first"), ("right", "second"), (None, "unscoped")):
+            rows = await ConversationRepository.get_by_conversation_id("shared", device_id=device_id)
+            assert [row["user_text"] for row in rows] == [text]
+        assert await ConversationRepository.get_by_conversation_id("shared", device_id="unknown") == []
+        detail = await ConversationRepository.get_by_conversation_id("shared")
+        assert {row["device_id"] for row in detail} == {"left", "right", None}
+        assert all(row["conversation_id"] == "shared" for row in detail)
+
+    async def test_migration_58_preserves_unscoped_turns_and_can_run_twice(self):
+        from app.db.schema._migrations import _migrate_to_58
+
+        async with aiosqlite.connect(":memory:") as db:
+            await db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+            await db.execute("CREATE TABLE conversations (conversation_id TEXT, user_text TEXT)")
+            await db.execute("INSERT INTO conversations VALUES ('shared', 'legacy')")
+            await _migrate_to_58(db)
+            await db.execute("INSERT INTO conversations VALUES ('shared', 'new', 'satellite')")
+            await _migrate_to_58(db)
+            cursor = await db.execute("SELECT conversation_id, user_text, device_id FROM conversations ORDER BY rowid")
+            assert await cursor.fetchall() == [("shared", "legacy", None), ("shared", "new", "satellite")]
+            cursor = await db.execute("SELECT version FROM schema_version")
+            assert await cursor.fetchall() == [(58,)]
+
     async def test_conversation_insert_round_trips_user_id(self, db_repository):
         row_id = await ConversationRepository.insert(
             conversation_id="conv-mem-1",

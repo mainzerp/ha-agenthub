@@ -461,8 +461,18 @@ and spoken text agree.
 ### Conversation History Scope
 
 `ConversationManager` keeps the last `general.conversation_context_turns`
-exchanges per `conversation_id` in memory for 30 minutes (DB fallback after
-a restart). Each stored turn carries its wall-clock time (`ts`); the user
+exchanges per `(conversation_id, device_id)` in memory for 30 minutes, with
+DB fallback after a restart. Migration 58 adds `conversations.device_id`.
+Requests without a device see only unassigned history, including legacy rows.
+Admin history still groups all devices by the public conversation ID.
+
+`OrchestratorAgent._run_pipeline` binds the device while processing each
+turn or stream step. The same scope covers recent entities, clarifying
+questions, sensitive-action approvals and automation confirmations. The
+transport, speaker lookup and enrollment keep the original conversation ID.
+User-level session memory remains independent of device scope.
+
+Each stored turn carries its wall-clock time (`ts`). The user
 turn carries `speaker_profile_id` when the voice speaker was identified
 (not persisted; turns restored from the DB have no speaker). The current
 request has priority over this history (`app/agents/turn_scope.py`):
@@ -487,11 +497,30 @@ request has priority over this history (`app/agents/turn_scope.py`):
   `prompts/orchestrator.txt` classifies a self-contained final message on
   its own and uses history only to resolve explicit references.
 
+### Cross-device topics
+
+- `SpeakerTopics` keeps up to one completed HA voice exchange per identified
+  profile for five minutes in process memory (128 profiles, 300 characters per
+  side). It uses the original agent answer before mediation. Eligible sources
+  are a general conversation without an action or a successful single weather
+  read. Open questions, failures and device actions are excluded.
+- On a live classification, the same identified speaker on another device can
+  supply this context if both turns have matching HA user IDs or both omit
+  them. Conflicting linked accounts, missing identification, a fresh local
+  conversation and local clarifications prevent transfer. Identification uses
+  the existing bounded speaker peek. No voice match grants permissions.
+- The classifier alone receives the prior exchange. `prompts/speaker_topic.txt`
+  asks it to mark a continuation with `[TOPIC]` and produce a self-contained
+  task. A marked result must be a single general or climate request. For the
+  latter the executor permits only weather reads. The destination keeps its
+  own conversation, entity hints and approvals. Marked turns skip shared cache
+  writes. Existing action and routing hits still take precedence.
+
 ### Satellite device context
 
 - The HA bridge shares an in-flight turn for up to 250 ms when caller-supplied
   conversation ID, trimmed text and device ID match. Missing device IDs match
-  only other missing IDs. Conversation history remains keyed by conversation ID.
+  only other missing IDs. See [conversation scope](#conversation-history-scope).
 - The container caches device links for visible `assist_satellite` and
   `media_player` entities during the regular HA entity registry refresh.
   Named timer targets reuse the cached device ID when present. Announcement
@@ -534,8 +563,8 @@ that to `ConversationResult(continue_conversation=True)` **in the same
 turn** on every response path (WS token stream, mediated done,
 single-burst done, REST) -- HA core keeps the chat session (same
 `conversation_id`) and ESPHome satellites re-listen natively after TTS.
-Answer-leg correlation in the container is keyed strictly by
-`conversation_id`: the classify stage injects the stored history plus a
+The answer must come from the same [conversation and device](#conversation-history-scope).
+The classify stage injects the stored history plus a
 previous-agent hint and condenses the short answer against the pending
 question. The container also records the pending question itself
 (in-memory, 300 s TTL, single-shot) with the agent that asked it, for

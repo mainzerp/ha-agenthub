@@ -59,10 +59,9 @@ _HISTORY_DOMAINS: frozenset[str] = frozenset({"climate", "sensor", "weather", "f
 # dispatches, split into actions that act on one target entity (they need a
 # recalled entity candidate) and actions that run without one. Derived from
 # the dispatch tables so the declaration cannot drift from the executor.
-_READ_ACTIONS: frozenset[str] = frozenset(
-    {"query_climate_state", "list_climate", "query_weather", "query_weather_forecast", "query_entity_history"}
-)
-ENTITY_FREE_ACTIONS: frozenset[str] = frozenset({"list_climate", "query_weather", "query_weather_forecast"})
+WEATHER_ACTIONS: frozenset[str] = frozenset({"query_weather", "query_weather_forecast"})
+ENTITY_FREE_ACTIONS: frozenset[str] = WEATHER_ACTIONS | {"list_climate"}
+_READ_ACTIONS: frozenset[str] = ENTITY_FREE_ACTIONS | {"query_climate_state", "query_entity_history"}
 ENTITY_ACTIONS: frozenset[str] = (frozenset(_ACTION_DOMAINS) | _READ_ACTIONS) - ENTITY_FREE_ACTIONS
 
 # (logical action, entity domain) -> HA service in that domain.
@@ -313,6 +312,16 @@ async def execute_climate_action(
     """
     action_name = action.get("action", "").lower()
     entity_query = action.get("entity", "")
+
+    # Check every action, including each leg of a multi-action response, before resolving a target.
+    if task_context is not None and task_context.topic_continuation and action_name not in WEATHER_ACTIONS:
+        return {
+            "success": False,
+            "entity_id": None,
+            "new_state": None,
+            "speech": "I can only continue the weather discussion. Please repeat your full request.",
+            "cacheable": False,
+        }
 
     # Read-only actions (no service call)
     if action_name in _READ_ACTIONS:

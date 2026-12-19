@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import EllipsisType
 from typing import Any
 
 from app.db.schema import get_db_read, get_db_write
@@ -20,14 +21,25 @@ class ConversationRepository:
         cache_hit: str | None = None,
         latency_ms: float | None = None,
         user_id: str | None = None,
+        device_id: str | None = None,
     ) -> int:
         async with get_db_write() as db:
             cursor = await db.execute(
                 "INSERT INTO conversations "
                 "(conversation_id, user_text, agent_id, response_text, "
-                "action_executed, cache_hit, latency_ms, user_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (conversation_id, user_text, agent_id, response_text, action_executed, cache_hit, latency_ms, user_id),
+                "action_executed, cache_hit, latency_ms, user_id, device_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conversation_id,
+                    user_text,
+                    agent_id,
+                    response_text,
+                    action_executed,
+                    cache_hit,
+                    latency_ms,
+                    user_id,
+                    device_id,
+                ),
             )
             return cursor.lastrowid or 0
 
@@ -41,12 +53,17 @@ class ConversationRepository:
             return [dict(row) for row in await cursor.fetchall()]
 
     @staticmethod
-    async def get_by_conversation_id(conversation_id: str) -> list[dict[str, Any]]:
+    async def get_by_conversation_id(
+        conversation_id: str, *, device_id: str | EllipsisType | None = ...
+    ) -> list[dict[str, Any]]:
+        """Omit device_id for admin detail. Explicit None selects only turns without a device."""
+        query = "SELECT * FROM conversations WHERE conversation_id = ?"
+        params: list[str | None] = [conversation_id]
+        if device_id is not ...:
+            query += " AND device_id IS ?"
+            params.append(device_id)
         async with get_db_read() as db:
-            cursor = await db.execute(
-                "SELECT * FROM conversations WHERE conversation_id = ? ORDER BY created_at",
-                (conversation_id,),
-            )
+            cursor = await db.execute(query + " ORDER BY created_at", params)
             return [dict(row) for row in await cursor.fetchall()]
 
     @staticmethod

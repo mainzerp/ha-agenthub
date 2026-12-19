@@ -1469,7 +1469,7 @@ class TestOrchestratorAgent:
             return_value=rows,
         ) as mock_get:
             turns = await orch._get_turns("conv-db-miss")
-        mock_get.assert_awaited_once_with("conv-db-miss")
+        mock_get.assert_awaited_once_with("conv-db-miss", device_id=None)
         assert [t["role"] for t in turns] == ["user", "assistant", "user", "assistant"]
         assert turns[0]["content"] == "hello"
         assert turns[1]["content"] == "hi there"
@@ -1725,6 +1725,7 @@ class TestOrchestratorAgent:
         await orch._store_turn("conv-db", "hello", "world", agent_id="test-agent")
         _mock_conversation_repo.insert.assert_awaited_once_with(
             conversation_id="conv-db",
+            device_id=None,
             user_text="hello",
             agent_id="test-agent",
             response_text="world",

@@ -22,10 +22,6 @@ Live pipeline in board format — headings are columns, cards are
   [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177) first.
   Verify a card reaches only the requesting Show and speech still works
   without display support or when delivery fails.
-- Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
-  Expose detected devices and profiles. Start with read-only diagnostics.
-  Verify offline devices, private history isolation and authorised continuity
-  between rooms. See [scope and optional Echo features](satellites.md).
 
 - Tech-debt and stability hardening · priority: P1 · area: core
   Outcome: daily-driver reliability protected; known debt burned down.
@@ -77,19 +73,23 @@ Live pipeline in board format — headings are columns, cards are
   Associate Assist satellites with devices, areas and available features.
   `327d6c3` (SAT-01/03 partial, SAT-06) links satellites and players to
   devices for timer delivery and separates concurrent requests by device.
-  SAT-02/09 in progress. `GET /api/admin/timers/satellites` now reports
-  availability and native announcement and conversation support per entity.
-  Delivery skips known unavailable and unsupported targets. SAT-04/05 now
-  cover room-based light recall and satellite volume defaults. Next, check
-  conversation scope and individual profiles.
-  Verify two Shows with identical commands act in their own rooms, then
-  check offline status and the visible room fallback. Hardware untested.
+  `72d744d` (SAT-02/04/05/09) adds capability checks, availability in
+  `GET /api/admin/timers/satellites` and playback context for the LLM.
+  SAT-07 isolates history, questions and approvals by device. Verify two
+  Shows sharing a conversation ID can answer their own questions independently
+  and offline targets are skipped. Hardware untested. Next, review SAT-08
+  settings and remaining device associations.
   [Scope and priorities for all seven packages](satellites.md)
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,
   an explicit remote player and ambiguous local players. Hardware untested.
   Next, review unlinked Sendspin players, transfers and group changes.
+- Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
+  MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
+  on two Shows with a weather question and a different day in the second room.
+  Repeat with an unknown speaker and after five minutes. Verify no carryover
+  in either case. Hardware untested. Next, expose read-only satellite diagnostics.
 
 ## Testing
 

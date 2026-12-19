@@ -1,12 +1,12 @@
 """In-memory, TTL-bounded store for per-conversation pending decisions.
 
 Shared by the automation-change confirmation and the sensitive-action
-approval flows. Entries are keyed by ``conversation_id``. An entry is
-``active`` until its TTL; after that it becomes a tombstone (the payload is
+approval flows. Each device has separate entries for a conversation ID.
+An entry stays ``active`` until its TTL, then becomes a tombstone (the payload is
 replaced by ``tombstone(value)``, ``None`` by default, so secrets such as
 alarm codes do not linger) so a late answer gets an honest "that expired"
 instead of being treated as a new request. Tombstones are dropped after the
-tombstone TTL; the store holds at most ``max_entries`` conversations.
+tombstone TTL. The store holds at most ``max_entries`` across all devices.
 
 State is in memory only: a container restart drops every pending entry,
 which is the safe direction.
@@ -18,6 +18,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Literal
+
+from app.agents.conversation_scope import ConversationKey, conversation_key
 
 
 class _Tombstone:
@@ -36,7 +38,7 @@ DEFAULT_MAX_ENTRIES = 256
 
 
 class PendingStore[T]:
-    """Pending-entry map keyed by conversation_id (TTL + tombstone + size bound)."""
+    """Bounded pending decisions keyed by conversation and optional device."""
 
     def __init__(
         self,
@@ -52,7 +54,7 @@ class PendingStore[T]:
         self._tombstone = tombstone
         # (stored_at, payload); an expired payload is wrapped in ``_Tombstone``
         # (a plain ``None`` payload also counts as expired).
-        self._entries: OrderedDict[str, tuple[float, object | None]] = OrderedDict()
+        self._entries: OrderedDict[ConversationKey, tuple[float, object | None]] = OrderedDict()
 
     @property
     def ttl_seconds(self) -> float:
@@ -60,8 +62,9 @@ class PendingStore[T]:
 
     def put(self, conversation_id: str, value: T) -> None:
         self._purge()
-        self._entries[conversation_id] = (time.monotonic(), value)
-        self._entries.move_to_end(conversation_id)
+        key = conversation_key(conversation_id)
+        self._entries[key] = (time.monotonic(), value)
+        self._entries.move_to_end(key)
         while len(self._entries) > self._max_entries:
             self._entries.popitem(last=False)
 
@@ -69,7 +72,8 @@ class PendingStore[T]:
         """Return ``(status, payload)``; an ``expired`` payload is the tombstone value."""
         if not conversation_id:
             return "none", None
-        entry = self._entries.get(conversation_id)
+        key = conversation_key(conversation_id)
+        entry = self._entries.get(key)
         if entry is None:
             return "none", None
         stored_at, payload = entry
@@ -79,16 +83,16 @@ class PendingStore[T]:
             return "active", payload
         if age <= self._tombstone_ttl:
             tombstone = payload if isinstance(payload, _Tombstone) else self._make_tombstone(payload)
-            self._entries[conversation_id] = (stored_at, tombstone)
+            self._entries[key] = (stored_at, tombstone)
             return "expired", tombstone.value
-        self._entries.pop(conversation_id, None)
+        self._entries.pop(key, None)
         return "none", None
 
     def pop(self, conversation_id: str | None) -> T | None:
         """Remove the entry; returns the payload only when it was still active."""
         if not conversation_id:
             return None
-        entry = self._entries.pop(conversation_id, None)
+        entry = self._entries.pop(conversation_key(conversation_id), None)
         if entry is None:
             return None
         stored_at, payload = entry

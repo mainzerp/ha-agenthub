@@ -23,6 +23,7 @@ from app.agents.cache_orchestrator import CacheOrchestrator
 from app.agents.cancel_speech import generate_cancel_speech
 from app.agents.classification_engine import ClassificationEngine, _RecoverableClassificationError
 from app.agents.conversation_manager import ConversationManager, extract_resolved_entities
+from app.agents.conversation_scope import conversation_device
 from app.agents.decorator import agent
 from app.agents.dispatch_manager import (
     _CANNED_ACTION_UNCONFIRMED_SPEECH,
@@ -58,6 +59,7 @@ from app.agents.personalization import (
 )
 from app.agents.prompt_builder import contains_no_content_sentinel
 from app.agents.sanitize import strip_markdown, strip_markdown_markers, strip_parenthetical_asides
+from app.agents.speaker_topics import SpeakerTopics, classification_topic
 from app.agents.task_pipeline import PipelineDirector
 from app.agents.turn_scope import SPEAKER_SCOPE_WAIT_S, scope_turns_to_speaker
 from app.analytics.collector import track_request, track_request_background
@@ -625,6 +627,7 @@ class OrchestratorAgent(BaseAgent):
 
         # Decomposed module instances
         self._conversation_manager = ConversationManager()
+        self._speaker_topics = SpeakerTopics()
         self._dispatch_manager = DispatchManager(
             dispatcher=dispatcher,
             agent_registry=self._agent_registry,
@@ -1646,26 +1649,38 @@ class OrchestratorAgent(BaseAgent):
                     "pipeline.pre_classify", {"task": task, "user_text": user_text, "language": detected_language}
                 )
 
-            (
-                classifications,
-                routing_cached,
-                target_agent,
-                condensed_task,
-                confidence,
-            ) = await self._pipeline_director.run_classification(
-                task,
-                user_text,
-                detected_language,
-                span_collector,
-                pre_classified=pre_classified,
-                routing_skip=routing_skip,
-                compound_bypass=cache_replay.compound_bypass,
-                extended_metadata=extended_metadata,
-                classify_reason=classify_reason,
-                allow_classify_cache_lookup=allow_classify_cache_lookup,
-                prefetched_turns=lang_turns,
-                pending_question=task.context.pending_question if task.context else None,
-            )
+            topic = None
+            if pre_classified is None and routing_skip is None and not pending_question_active:
+                topic = await self._speaker_topics.lookup(task.context, speaker_lookup, lang_turns)
+            token = classification_topic.set(topic)
+            try:
+                (
+                    classifications,
+                    routing_cached,
+                    target_agent,
+                    condensed_task,
+                    confidence,
+                ) = await self._pipeline_director.run_classification(
+                    task,
+                    user_text,
+                    detected_language,
+                    span_collector,
+                    pre_classified=pre_classified,
+                    routing_skip=routing_skip,
+                    compound_bypass=cache_replay.compound_bypass,
+                    extended_metadata=extended_metadata,
+                    classify_reason=classify_reason,
+                    allow_classify_cache_lookup=allow_classify_cache_lookup,
+                    prefetched_turns=lang_turns,
+                    pending_question=task.context.pending_question if task.context else None,
+                )
+            finally:
+                classification_topic.reset(token)
+            if topic and topic.used and task.context:
+                # Context-dependent turns already bypass both shared cache writes.
+                task.context.is_followup = True
+                task.context.topic_continuation = True
+                record_request_attribute(span_collector, "topic_continuation", True)
         except _RecoverableClassificationError as exc:
             await _cancel_speaker_lookup(speaker_lookup)
             await _cancel_requester_lookup(requester_lookup)
@@ -2061,6 +2076,20 @@ class OrchestratorAgent(BaseAgent):
             ret_span["metadata"]["cache_stored_action"] = cache_stored_action
             ret_span["metadata"]["cache_stored_response"] = cache_stored_response
             ret_span["metadata"]["cache_stored_routing"] = cache_stored_routing
+        # Only the agent's original answer is portable. Mediation can add personal reminders.
+        self._speaker_topics.record(
+            task.context,
+            user_text,
+            original_speech,
+            agent_id=routed_to,
+            action=action_executed,
+            complete=bool(
+                len(classifications) == 1
+                and target_agent == routed_to
+                and confidence != 0
+                and not (has_error or canned_code or followup_question)
+            ),
+        )
         # ENTITY_RES_REDESIGN Phase 6: remember the acted-on entity (success
         # path only) as an anaphora recency hint for later turns. Background
         # turns are dropped inside ``ConversationManager.store_turn``.
@@ -2288,16 +2317,29 @@ class OrchestratorAgent(BaseAgent):
         architectural difference". P3-9 is therefore considered done by
         P1-1 and intentionally not deduplicated further.
         """
+        device_id = task.context.device_id if task.context else None
         if streaming:
-            async for chunk in self._handle_task_stream_impl(task):
-                yield chunk
+            stream = self._handle_task_stream_impl(task)
+            try:
+                while True:
+                    # A consumer can interleave streams or resume in a different task.
+                    # Never leave the origin bound across a yield to the transport.
+                    with conversation_device(device_id):
+                        chunk = await anext(stream, None)
+                    if chunk is None:
+                        break
+                    yield chunk
+            finally:
+                with conversation_device(device_id):
+                    await stream.aclose()
             return
-        result = await self._handle_task_impl(
-            task,
-            _pre_classified=_pre_classified,
-            _classify_reason=_classify_reason,
-            _allow_classify_cache_lookup=_allow_classify_cache_lookup,
-        )
+        with conversation_device(device_id):
+            result = await self._handle_task_impl(
+                task,
+                _pre_classified=_pre_classified,
+                _classify_reason=_classify_reason,
+                _allow_classify_cache_lookup=_allow_classify_cache_lookup,
+            )
         yield {"done": True, "payload": result}
 
     async def handle_task(  # type: ignore[override]  # FLOW_REDEF DP-1: ingress boundary accepts IngressTask | BackgroundTask
@@ -2980,6 +3022,7 @@ class OrchestratorAgent(BaseAgent):
             # Follow-up signal: pending-question state attached by the prelude.
             context.pending_question = task.context.pending_question
             context.is_followup = task.context.is_followup
+            context.topic_continuation = task.context.topic_continuation
             # Speaker identification: prompt context only, never auth.
             context.speaker = task.context.speaker
             # Requesting person (HA user -> person.*): wording only.

@@ -93,8 +93,8 @@ Send a natural language command and receive a full response.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `text` | string | yes | Natural language command. |
-| `conversation_id` | string | no | Reuse a prior turn's conversation thread. |
-| `device_id` | string | no | HA device id of the calling satellite/voice device. |
+| `conversation_id` | string | no | Reuse the same ID and originating `device_id` to continue a conversation across REST, SSE or WebSocket. |
+| `device_id` | string | no | HA device ID of the caller. Omitting it resumes only turns without a device. |
 | `area_id` | string | no | HA area id of the caller. When omitted, the container derives it (and missing `device_name` / `area_name`) from `device_id` via its synced HA device registry; an explicit value wins. |
 | `device_name` | string | no | Friendly device name (used by send-agent). |
 | `area_name` | string | no | Friendly area name (used for context and routing). |
@@ -1443,7 +1443,7 @@ List/search conversation history.
 
 ### GET /api/admin/conversations/{conversation_id}
 
-Get full thread detail for a conversation.
+Get all turns for the given conversation ID across devices. Each turn includes `device_id` or `null` for an unassigned origin.
 
 ---
 

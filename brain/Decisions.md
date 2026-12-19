@@ -4,6 +4,23 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-19 — Allow short informational continuations across devices
+
+The owner wants to continue a topic after walking to another Show. Give the
+existing classifier one recent question and answer when voice identity matches.
+Five minutes covers a room change while limiting reuse of stale context.
+Keep the exchange in process memory and exclude device commands and open
+questions. Voice identity supplies conversational context only. See
+[cross-device topics](../docs/architecture.md#cross-device-topics).
+
+## 2026-12-19 — Keep follow-ups on the originating device
+
+Two satellites can receive the same HA conversation ID. A reply on one must
+never consume the other's clarification or approval. Scope interactive state
+by conversation and device, preserving the public ID for HA, speaker lookup
+and administration. Older turns have no reliable origin, so leave them
+unassigned. See [conversation scope](../docs/architecture.md#conversation-history-scope).
+
 ## 2026-12-19 — Resolve satellite playback per request
 
 Give the existing domain LLM visible candidates annotated with HA device

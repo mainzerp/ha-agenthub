@@ -241,6 +241,8 @@ class TaskContext(BaseModel):
     # read-only context for classification and agents.
     pending_question: str | None = None
     is_followup: bool = False
+    # The orchestrator supplied a topic from another room. Climate may only answer weather queries.
+    topic_continuation: bool = False
     # Speaker identification: set by the orchestrator prelude only for an
     # identified voice match. Prompt context only -- never authorization.
     speaker: SpeakerContext | None = None

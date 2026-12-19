@@ -29,6 +29,7 @@ _litellm_mock.RateLimitError = _RateLimitError
 sys.modules.setdefault("litellm", _litellm_mock)
 
 from app.agents.climate_executor import execute_climate_action  # noqa: E402
+from app.models.agent import TaskContext  # noqa: E402
 from tests.helpers import attach_expect_state_shim  # noqa: E402
 
 
@@ -269,6 +270,41 @@ class TestQueryClimateStateDirectEntityId:
         assert result["success"] is False
         assert "Could not find" in result["speech"]
         ha_client.get_state.assert_not_awaited()
+
+
+class TestClimateTopicContinuation:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "name", ["set_temperature", "turn_off", "query_climate_state", "query_entity_history", "list_climate"]
+    )
+    async def test_blocks_non_weather_actions_before_lookup(self, name):
+        ha_client, index, matcher = AsyncMock(), MagicMock(), MagicMock()
+        result = await execute_climate_action(
+            {"action": name, "entity_id": "climate.study", "parameters": {"temperature": 22}},
+            ha_client,
+            index,
+            matcher,
+            task_context=TaskContext(topic_continuation=True),
+        )
+
+        assert result["success"] is False
+        assert result["cacheable"] is False
+        assert not ha_client.mock_calls
+        assert not index.mock_calls
+        assert not matcher.mock_calls
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["query_weather", "query_weather_forecast"])
+    async def test_allows_weather_queries(self, name, monkeypatch):
+        read = AsyncMock(return_value={"success": True})
+        monkeypatch.setattr("app.agents.climate_executor._handle_climate_read_action", read)
+        result = await execute_climate_action(
+            {"action": name}, AsyncMock(), MagicMock(), MagicMock(), task_context=TaskContext(topic_continuation=True)
+        )
+
+        assert result["success"] is True
+        read.assert_awaited_once()
+        assert read.await_args.args[0] == name
 
 
 class TestQueryWeatherDirectEntityId:

@@ -64,6 +64,7 @@ _KNOWN_PROMPT_NAMES = (
     "scene",
     "security",
     "send",
+    "speaker_topic",
     "task-formatter",
     "timer",
     "timer_announcement",

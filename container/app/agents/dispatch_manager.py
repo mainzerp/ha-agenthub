@@ -189,6 +189,7 @@ class DispatchManager:
             # Follow-up signal: pending-question state attached by the prelude.
             context.pending_question = incoming_context.pending_question
             context.is_followup = incoming_context.is_followup
+            context.topic_continuation = incoming_context.topic_continuation
             # Speaker identification: prompt context only, never auth.
             context.speaker = incoming_context.speaker
             # Requesting person (HA user -> person.*): wording only.

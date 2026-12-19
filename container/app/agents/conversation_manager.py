@@ -13,6 +13,7 @@ from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.conversation_scope import ConversationKey, conversation_key, current_device_id
 from app.agents.turn_scope import TURN_SPEAKER_KEY, TURN_TS_KEY
 from app.db.repository import ConversationRepository, SettingsRepository
 from app.memory import get_memory_service
@@ -115,17 +116,17 @@ class ConversationManager:
     """Manages per-conversation turn storage and retrieval."""
 
     def __init__(self) -> None:
-        self._conversations: OrderedDict[str, tuple[float, list[dict[str, Any]]]] = OrderedDict()
+        self._conversations: OrderedDict[ConversationKey, tuple[float, list[dict[str, Any]]]] = OrderedDict()
         # ENTITY_RES_REDESIGN Phase 6: per-conversation recency hints
         # (most recent first), kept in lockstep with the turn buffer TTL.
-        self._last_entities: OrderedDict[str, tuple[float, list[dict[str, Any]]]] = OrderedDict()
-        # Pending clarifying questions keyed by conversation_id. Set at
+        self._last_entities: OrderedDict[ConversationKey, tuple[float, list[dict[str, Any]]]] = OrderedDict()
+        # Pending clarifying questions share the history's device scope. Set at
         # finalization when voice_followup is effective; consumed
         # single-shot by the orchestrator prelude on the answering turn.
-        self._pending_questions: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._pending_questions: OrderedDict[ConversationKey, tuple[float, dict[str, Any]]] = OrderedDict()
         # Payloads consumed by the prelude this turn, kept so a noise
         # classification can re-arm the question it should never have eaten.
-        self._last_popped_pending: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._last_popped_pending: OrderedDict[ConversationKey, dict[str, Any]] = OrderedDict()
 
     async def _get_conversation_context_turn_limit(self) -> int:
         fallback = _DEFAULT_CONVERSATION_CONTEXT_TURNS
@@ -159,21 +160,20 @@ class ConversationManager:
             return []
         turn_limit = await self._get_conversation_context_turn_limit()
         max_messages = turn_limit * 2
-        entry = self._conversations.get(conversation_id)
+        key = conversation_key(conversation_id)
+        entry = self._conversations.get(key)
         if entry is not None:
             ts, turns = entry
             if time.monotonic() - ts <= _CONVERSATION_TTL_SECONDS:
                 trimmed_turns = list(turns[-max_messages:]) if len(turns) > max_messages else list(turns)
                 if len(trimmed_turns) != len(turns):
-                    self._conversations[conversation_id] = (ts, trimmed_turns)
+                    self._conversations[key] = (ts, trimmed_turns)
                     self._evict_stale_conversations()
                 return trimmed_turns
-            self._conversations.pop(conversation_id, None)
+            self._conversations.pop(key, None)
 
         try:
-            rows = await ConversationRepository.get_by_conversation_id(
-                conversation_id,
-            )
+            rows = await ConversationRepository.get_by_conversation_id(conversation_id, device_id=current_device_id())
         except Exception:
             logger.debug(
                 "DB fallback for conversation turns failed for %s",
@@ -203,7 +203,7 @@ class ConversationManager:
                 conversation_turns.append(assistant_turn)
 
         if conversation_turns:
-            self._conversations[conversation_id] = (time.monotonic(), conversation_turns)
+            self._conversations[key] = (time.monotonic(), conversation_turns)
             self._evict_stale_conversations()
         return conversation_turns
 
@@ -251,9 +251,10 @@ class ConversationManager:
         turn_limit = await self._get_conversation_context_turn_limit()
         self._evict_stale_conversations()
         now = time.monotonic()
-        if conversation_id in self._conversations:
-            self._conversations.move_to_end(conversation_id)
-            _, turns = self._conversations[conversation_id]
+        key = conversation_key(conversation_id)
+        if key in self._conversations:
+            self._conversations.move_to_end(key)
+            _, turns = self._conversations[key]
         else:
             turns = []
         wall_ts = time.time()
@@ -268,7 +269,7 @@ class ConversationManager:
         max_messages = turn_limit * 2
         if len(turns) > max_messages:
             turns = turns[-max_messages:]
-        self._conversations[conversation_id] = (now, turns)
+        self._conversations[key] = (now, turns)
 
         stamped_entities: list[dict[str, Any]] | None = None
         if resolved_entities:
@@ -289,6 +290,7 @@ class ConversationManager:
         try:
             conversation_row_id = await ConversationRepository.insert(
                 conversation_id=conversation_id,
+                device_id=current_device_id(),
                 user_text=user_text,
                 agent_id=agent_id,
                 response_text=assistant_text,
@@ -327,12 +329,13 @@ class ConversationManager:
         now: float,
     ) -> None:
         """Prepend freshly resolved entities to the recency hint list."""
-        entry = self._last_entities.get(conversation_id)
+        key = conversation_key(conversation_id)
+        entry = self._last_entities.get(key)
         _, existing = entry if entry is not None else (now, [])
         seen = {e["entity_id"] for e in stamped_entities}
         merged = list(stamped_entities) + [e for e in existing if e.get("entity_id") not in seen]
-        self._last_entities[conversation_id] = (now, merged[:_MAX_LAST_ENTITIES_KEPT])
-        self._last_entities.move_to_end(conversation_id)
+        self._last_entities[key] = (now, merged[:_MAX_LAST_ENTITIES_KEPT])
+        self._last_entities.move_to_end(key)
 
     async def get_last_entities(
         self,
@@ -349,16 +352,17 @@ class ConversationManager:
         """
         if not conversation_id:
             return []
-        entry = self._last_entities.get(conversation_id)
+        key = conversation_key(conversation_id)
+        entry = self._last_entities.get(key)
         if entry is not None:
             ts, entities = entry
             if time.monotonic() - ts <= _CONVERSATION_TTL_SECONDS:
-                self._last_entities.move_to_end(conversation_id)
+                self._last_entities.move_to_end(key)
                 return [dict(e) for e in entities[:limit]]
-            self._last_entities.pop(conversation_id, None)
+            self._last_entities.pop(key, None)
 
         try:
-            rows = await ConversationRepository.get_by_conversation_id(conversation_id)
+            rows = await ConversationRepository.get_by_conversation_id(conversation_id, device_id=current_device_id())
         except Exception:
             logger.debug(
                 "DB fallback for last entities failed for %s",
@@ -399,7 +403,7 @@ class ConversationManager:
                 break
 
         if entities:
-            self._last_entities[conversation_id] = (time.monotonic(), entities)
+            self._last_entities[key] = (time.monotonic(), entities)
             self._evict_stale_conversations()
         return [dict(e) for e in entities[:limit]]
 
@@ -411,24 +415,26 @@ class ConversationManager:
         """
         if not conversation_id:
             return
-        self._pending_questions[conversation_id] = (
+        key = conversation_key(conversation_id)
+        self._pending_questions[key] = (
             time.monotonic(),
             {"question": question, "agent_id": agent_id},
         )
-        self._pending_questions.move_to_end(conversation_id)
-        self._last_popped_pending.pop(conversation_id, None)
+        self._pending_questions.move_to_end(key)
+        self._last_popped_pending.pop(key, None)
         self._evict_stale_conversations()
 
     def has_pending_question(self, conversation_id: str | None) -> bool:
         """Non-consuming, TTL-checked peek at the pending-question map."""
         if not conversation_id:
             return False
-        entry = self._pending_questions.get(conversation_id)
+        key = conversation_key(conversation_id)
+        entry = self._pending_questions.get(key)
         if entry is None:
             return False
         ts, _ = entry
         if time.monotonic() - ts > _PENDING_QUESTION_TTL_SECONDS:
-            self._pending_questions.pop(conversation_id, None)
+            self._pending_questions.pop(key, None)
             return False
         return True
 
@@ -443,15 +449,16 @@ class ConversationManager:
             return None
         # Any pop attempt invalidates an older stashed payload -- only the
         # payload consumed by THIS turn may ever be restored.
-        self._last_popped_pending.pop(conversation_id, None)
-        entry = self._pending_questions.pop(conversation_id, None)
+        key = conversation_key(conversation_id)
+        self._last_popped_pending.pop(key, None)
+        entry = self._pending_questions.pop(key, None)
         if entry is None:
             return None
         ts, payload = entry
         if time.monotonic() - ts > _PENDING_QUESTION_TTL_SECONDS:
             return None
-        self._last_popped_pending[conversation_id] = payload
-        self._last_popped_pending.move_to_end(conversation_id)
+        self._last_popped_pending[key] = payload
+        self._last_popped_pending.move_to_end(key)
         while len(self._last_popped_pending) > _MAX_CONVERSATIONS:
             self._last_popped_pending.popitem(last=False)
         return payload
@@ -464,7 +471,7 @@ class ConversationManager:
         """
         if not conversation_id:
             return None
-        payload = self._last_popped_pending.get(conversation_id)
+        payload = self._last_popped_pending.get(conversation_key(conversation_id))
         return payload.get("agent_id") if payload else None
 
     def forget_popped_pending(self, conversation_id: str | None) -> None:
@@ -475,7 +482,7 @@ class ConversationManager:
         later restore may treat it as pending again.
         """
         if conversation_id:
-            self._last_popped_pending.pop(conversation_id, None)
+            self._last_popped_pending.pop(conversation_key(conversation_id), None)
 
     def restore_pending_question(self, conversation_id: str | None) -> None:
         """Re-arm the pending question popped earlier in the same turn.
@@ -485,7 +492,7 @@ class ConversationManager:
         """
         if not conversation_id:
             return
-        payload = self._last_popped_pending.pop(conversation_id, None)
+        payload = self._last_popped_pending.pop(conversation_key(conversation_id), None)
         if payload:
             self.set_pending_question(conversation_id, payload["question"], payload["agent_id"])
 

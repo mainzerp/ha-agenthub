@@ -17,6 +17,7 @@ import litellm
 
 from app.agents.agent_registry import CachedAgentRegistry
 from app.agents.cache_orchestrator import routing_hit_is_still_valid
+from app.agents.speaker_topics import TOPIC_MARKER, classification_topic
 from app.agents.turn_scope import turns_are_fresh
 from app.analytics.tracer import _optional_span
 from app.cache.cache_manager import CacheManager
@@ -430,6 +431,14 @@ class ClassificationEngine:
                 messages[0]["content"] = messages[0]["content"].replace("{task_source_hint}", task_source_hint)
             elif task_source_hint:
                 messages[0]["content"] += "\n\n" + task_source_hint
+            topic = classification_topic.get() if not pending_question and not stateless_task else None
+            if topic:
+                # This exchange is classifier context only. It never becomes local history.
+                messages[0]["content"] += "\n\n" + await _load_prompt("speaker_topic")
+                turns = [
+                    {"role": "user", "content": topic.question},
+                    {"role": "assistant", "content": topic.answer},
+                ]
             if turns:
                 self._append_conversation_turn_messages(messages, turns, max_content_length=300)
             subspan["span_name"] = "classify.conversation_turns"
@@ -447,6 +456,14 @@ class ClassificationEngine:
                 span_collector, "classify.parse_and_sanitize", agent_id="orchestrator"
             ) as subspan:
                 logger.info("Classification LLM response for '%s': %s", user_text[:60], repr(response[:300]))
+                if topic and response and response.lstrip().startswith(TOPIC_MARKER):
+                    line = response.lstrip().removeprefix(TOPIC_MARKER).strip()
+                    continued = await self.parse_classification(line, user_text)
+                    if len(continued) != 1 or continued[0][0] not in ("general-agent", "climate-agent"):
+                        raise _RecoverableClassificationError("Please repeat the full request.")
+                    topic.used = True
+                    subspan["metadata"]["topic_continuation"] = True
+                    return continued, False
                 pinned = await self._pin_pending_answer(response, user_text, pending_agent) if pending_agent else None
                 if pinned is not None:
                     classifications = pinned

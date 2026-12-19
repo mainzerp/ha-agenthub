@@ -1256,6 +1256,14 @@ async def _migrate_to_57(db: aiosqlite.Connection) -> None:
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (57)")
 
 
+async def _migrate_to_58(db: aiosqlite.Connection) -> None:
+    # Existing turns have no known origin and remain in the device-less scope.
+    cursor = await db.execute("PRAGMA table_info(conversations)")
+    if not any(row[1] == "device_id" for row in await cursor.fetchall()):
+        await db.execute("ALTER TABLE conversations ADD COLUMN device_id TEXT")
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (58)")
+
+
 # Ordered registry of (version, migration_callable). Each migration records
 # its own version marker. Applied in ascending order for versions greater
 # than the current schema version.
@@ -1316,6 +1324,7 @@ MIGRATIONS: list[tuple[int, Callable[[aiosqlite.Connection], Awaitable[None]]]] 
     (55, _migrate_to_55),
     (56, _migrate_to_56),
     (57, _migrate_to_57),
+    (58, _migrate_to_58),
 ]
 
 

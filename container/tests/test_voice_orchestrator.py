@@ -374,6 +374,74 @@ class TestOrchestratorSpeakerAttach:
         assert captured[0].context.speaker.name == "Anna"
         assert captured[0].context.user_id == "ha-owner"
 
+    @pytest.mark.parametrize("streaming", [False, True])
+    async def test_topic_across_devices_uses_one_classifier_and_keeps_history_local(
+        self, speaker_service, voice_enabled, streaming, monkeypatch
+    ):
+        orch, dispatcher = _make_orchestrator()
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        classify = AsyncMock(return_value="general-agent (95%): What is the forecast for Berlin tomorrow?")
+        monkeypatch.setattr("app.llm.client.complete", classify)
+        dispatcher.dispatch.return_value = {"speech": "Expect sunshine in Berlin."}
+        _resolved(speaker_service, "first", _IDENTIFIED)
+        first = make_ingress_task("Weather in Berlin tomorrow?", "first", TaskContext(source="ha", device_id="left"))
+        await orch.handle_task(first)
+        orch._cache_manager.store_routing.reset_mock()
+        classify.reset_mock()
+        classify.return_value = "[TOPIC] general-agent (95%): Forecast for Berlin the day after tomorrow?"
+        _resolved(speaker_service, "second", _IDENTIFIED)
+        second = make_ingress_task("And the day after?", "second", TaskContext(source="ha", device_id="right"))
+        captured = []
+
+        async def mock_stream(request):
+            captured.append(request.params["task"])
+            yield {"token": "More sun.", "done": True}
+
+        if streaming:
+            dispatcher.dispatch_stream = mock_stream
+            chunks = [c async for c in orch.handle_task_stream(second)]
+            assert chunks[-1]["done"]
+            dispatched = captured[0]
+        else:
+            await orch.handle_task(second)
+            dispatched = dispatcher.dispatch.call_args.args[0].params["task"]
+        assert "Expect sunshine in Berlin." in str(classify.await_args_list[0])
+        assert "Berlin" in dispatched.description
+        assert dispatched.context.topic_continuation
+        assert dispatched.context.device_id == "right"
+        assert not dispatched.context.pending_question
+        assert not dispatched.context.conversation_turns
+        assert not dispatched.context.last_entities
+        orch._cache_manager.store_routing.assert_not_called()
+
+    @pytest.mark.parametrize("marked", [False, True])
+    async def test_cross_room_topic_does_not_authorize_an_action(
+        self, speaker_service, voice_enabled, monkeypatch, marked
+    ):
+        orch, dispatcher = _make_orchestrator()
+        origin = TaskContext(source="ha", device_id="left", speaker=SpeakerContext(status="identified", profile_id=4))
+        orch._speaker_topics.record(origin, "Berlin?", "Sunny.", agent_id="general-agent", action=None, complete=True)
+        _resolved(speaker_service, "new", _IDENTIFIED)
+        task = make_ingress_task("turn on the light", "new", TaskContext(source="ha", device_id="right"))
+        response = ("[TOPIC] " if marked else "") + "light-agent (95%): turn on the light"
+        monkeypatch.setattr("app.llm.client.complete", AsyncMock(return_value=response))
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        await orch.handle_task(task)
+        if marked:
+            dispatcher.dispatch.assert_not_awaited()
+        else:
+            dispatched = dispatcher.dispatch.call_args.args[0].params["task"]
+            assert not dispatched.context.topic_continuation
+            assert not dispatched.context.is_followup
+            assert not dispatched.context.conversation_turns
+            assert dispatched.description == "turn on the light"
+
     async def test_sequential_send_content_leg_keeps_speaker(self):
         orch, _ = _make_orchestrator()
         orch._dispatch_single = AsyncMock(
