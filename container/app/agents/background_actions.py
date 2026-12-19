@@ -13,6 +13,7 @@ from datetime import datetime, tzinfo
 from typing import Any
 
 from app.agents.base import _load_prompt_path_async, _prompt_path, _render_prompt_template, language_code_to_name
+from app.agents.satellite_targeting import satellite_status
 from app.agents.timer_executor._timers import deferred_action_rejection, deferred_owner_agent
 from app.db.repository import SettingsRepository
 from app.entity.visibility import entity_is_visible
@@ -1004,7 +1005,33 @@ async def _announce_target_visible(entity_id: str | None, entity_index: Any) -> 
         return False
 
 
-async def _resolve_area_target(area: str | None, entity_index: Any, domain: str) -> str | None:
+def _allows_announcement(entity_id: str, entry: Any) -> bool:
+    """Skip only a known offline target or an explicitly unsupported satellite action."""
+    state = getattr(entry, "state", None)
+    if entity_id.startswith("assist_satellite."):
+        status = satellite_status(state, getattr(entry, "supported_features", None))
+        return status.available is not False and status.supports_announce is not False
+    return state != "unavailable"
+
+
+async def _usable_audio_target(entity_id: str, entity_index: Any) -> bool:
+    if not await _announce_target_visible(entity_id, entity_index):
+        return False
+    lookup = getattr(entity_index, "get_by_id_async", None)
+    if not callable(lookup):
+        return True
+    try:
+        entry = await lookup(entity_id)
+    except Exception:
+        # Visibility already passed. Keep the existing delivery attempt if telemetry is missing.
+        logger.debug("No indexed audio status for %s", entity_id, exc_info=True)
+        return True
+    return _allows_announcement(entity_id, entry)
+
+
+async def _resolve_area_target(
+    area: str | None, entity_index: Any, domain: str, *, for_announcement: bool = False
+) -> str | None:
     """Pick the first visible ``domain`` entity in ``area`` (sorted by entity_id for determinism).
 
     The entity index is the only source: HA state attributes carry no area,
@@ -1025,6 +1052,7 @@ async def _resolve_area_target(area: str | None, entity_index: Any, domain: str)
         for entry in entries
         if str(getattr(entry, "entity_id", "")).startswith(f"{domain}.")
         and _normalize_area_for_match(getattr(entry, "area", None)) == normalized_area
+        and (not for_announcement or _allows_announcement(entry.entity_id, entry))
     )
     for entity_id in candidates:
         if await _announce_target_visible(entity_id, entity_index):
@@ -1036,8 +1064,10 @@ async def _resolve_satellite_device(
     ha_client: Any,
     area: str | None,
     entity_index: Any = None,
+    *,
+    for_announcement: bool = False,
 ) -> str | None:
-    return await _resolve_area_target(area, entity_index, "assist_satellite")
+    return await _resolve_area_target(area, entity_index, "assist_satellite", for_announcement=for_announcement)
 
 
 _HA_DEVICE_ID_RE = re.compile(r"^[a-zA-Z0-9_]+$")
@@ -1110,7 +1140,7 @@ async def _resolve_media_player_from_area(
     area: str | None,
     entity_index: Any = None,
 ) -> str | None:
-    return await _resolve_area_target(area, entity_index, "media_player")
+    return await _resolve_area_target(area, entity_index, "media_player", for_announcement=True)
 
 
 async def _resolve_timer_playback_target(
@@ -1122,7 +1152,7 @@ async def _resolve_timer_playback_target(
 ) -> str | None:
     """Media player of the origin device first, then a visible one in the origin room."""
     media_player = await _resolve_media_player_from_origin_device(ha_client, origin_device_id)
-    if media_player and await _announce_target_visible(media_player, entity_index):
+    if media_player and await _usable_audio_target(media_player, entity_index):
         return media_player
     return await _resolve_media_player_from_area(ha_client, area, entity_index=entity_index)
 
@@ -1139,13 +1169,15 @@ async def _resolve_notification_audio_target(
     # Origin device first (the device the request came from), then the
     # origin room. Every target must be visible to the timer agent.
     satellite_entity = await _resolve_satellite_from_origin_device(ha_client, origin_device_id)
-    if satellite_entity and not await _announce_target_visible(satellite_entity, entity_index):
+    if satellite_entity and not await _usable_audio_target(satellite_entity, entity_index):
         satellite_entity = None
     if not satellite_entity:
-        satellite_entity = await _resolve_satellite_device(ha_client, area, entity_index=entity_index)
+        satellite_entity = await _resolve_satellite_device(
+            ha_client, area, entity_index=entity_index, for_announcement=True
+        )
 
     resolved_media_player = media_player
-    if resolved_media_player and not await _announce_target_visible(resolved_media_player, entity_index):
+    if resolved_media_player and not await _usable_audio_target(resolved_media_player, entity_index):
         resolved_media_player = None
     if not resolved_media_player and not satellite_entity:
         resolved_media_player = await _resolve_timer_playback_target(

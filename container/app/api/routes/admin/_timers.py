@@ -7,14 +7,17 @@ import json
 import logging
 import re
 from datetime import datetime
+from inspect import getattr_static
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
+from app.agents.satellite_targeting import satellite_status
 from app.agents.timer_scheduler import HISTORY_RETENTION_DAYS
 from app.db.repository import ScheduledTimersRepository
+from app.entity.visibility import entity_is_visible
 from app.ha_client.home_context import format_epoch_in_zone, parse_zone, resolve_home_zone
 
 from ._shared import _bool_from_setting
@@ -394,57 +397,93 @@ async def get_timers_info(request: Request):
     }
 
 
+async def _satellite_states(ha_client: Any) -> dict[str, dict[str, Any]]:
+    try:
+        states = await ha_client.get_states()
+    except Exception:
+        logger.debug("Failed to load HA states for satellites", exc_info=True)
+        return {}
+    if not isinstance(states, list):
+        return {}
+    return {
+        entity_id: state
+        for state in states
+        if isinstance(state, dict)
+        and isinstance(entity_id := state.get("entity_id"), str)
+        and entity_id.startswith("assist_satellite.")
+    }
+
+
+async def _satellite_areas(entity_index: Any) -> dict[str, str | None]:
+    if entity_index is None:
+        return {}
+    try:
+        entries = await entity_index.list_entries_async(domains={"assist_satellite"})
+    except Exception:
+        logger.debug("Entity index satellite lookup failed", exc_info=True)
+        return {}
+    areas: dict[str, str | None] = {}
+    for entry in entries:
+        entity_id = getattr(entry, "entity_id", None)
+        if isinstance(entity_id, str) and entity_id.startswith("assist_satellite."):
+            area = getattr(entry, "area", None)
+            areas[entity_id] = area if isinstance(area, str) and area else None
+    return areas
+
+
 @router.get("/timers/satellites")
 async def get_timer_satellites(request: Request):
-    """Return known origin device IDs for timer/alarm creation dropdowns."""
+    """Return timer origins with fresh availability and capabilities per visible satellite."""
     ha_client = getattr(request.app.state, "ha_client", None)
-    area_registry: dict[str, str] = {}
-    if ha_client:
-        try:
-            area_registry = await ha_client.get_area_registry()
-        except Exception:
-            logger.debug("Failed to load area registry for satellites", exc_info=True)
-            area_registry = {}
+    if ha_client is None:
+        return {"satellites": []}
 
-    satellite_entities: set[str] = set()
     entity_index = getattr(request.app.state, "entity_index", None)
-    if entity_index is not None:
-        try:
-            entries = await entity_index.list_entries_async(domains={"assist_satellite"})
-            for entry in entries:
-                entity_id = str(getattr(entry, "entity_id", "") or "").strip()
-                if entity_id.startswith("assist_satellite."):
-                    satellite_entities.add(entity_id)
-        except Exception:
-            logger.debug("Entity index satellite lookup failed", exc_info=True)
-
-    if ha_client:
-        try:
-            states = await ha_client.get_states()
-        except Exception:
-            logger.debug("Failed to load HA states for satellites", exc_info=True)
-            states = []
-        for state in states:
-            entity_id = str(state.get("entity_id", "") or "").strip()
-            if entity_id.startswith("assist_satellite."):
-                satellite_entities.add(entity_id)
-
-    known_ids: set[str] = set()
-    for entity_id in satellite_entities:
+    areas = await _satellite_areas(entity_index)
+    states = await _satellite_states(ha_client)
+    lookup = None
+    if getattr_static(ha_client, "cached_device_id_for_entity", None) is not None:
+        lookup = ha_client.cached_device_id_for_entity
+    by_device: dict[str, list[dict[str, Any]]] = {}
+    for entity_id in sorted(areas.keys() | states.keys()):
         if not _validate_entity_id_safe(entity_id):
-            logger.warning("Skipping invalid entity_id in satellite lookup: %s", entity_id)
             continue
-        device_id = await _resolve_ha_device_id(ha_client, entity_id)
-        if device_id:
-            known_ids.add(device_id)
+        try:
+            if not await entity_is_visible("timer-agent", entity_id, entity_index, fail_closed_on_metadata_gap=True):
+                continue
+        except Exception:
+            logger.warning("Failed to check timer satellite visibility", exc_info=True)
+            return {"satellites": []}
+        device_id = lookup(entity_id) if callable(lookup) else None
+        if not isinstance(device_id, str) or not device_id:
+            # State-only entities may be hidden or disabled. Require a positive registry link for them.
+            if entity_id not in areas:
+                continue
+            device_id = await _resolve_ha_device_id(ha_client, entity_id)
+            if not device_id:
+                continue
+        state = states.get(entity_id, {})
+        attrs = state.get("attributes")
+        features = attrs.get("supported_features") if isinstance(attrs, dict) else None
+        status = satellite_status(state.get("state"), features)
+        by_device.setdefault(device_id, []).append(
+            {
+                "entity_id": entity_id,
+                "area_id": areas.get(entity_id),
+                "available": status.available,
+                "supports_announce": status.supports_announce,
+                "supports_start_conversation": status.supports_start_conversation,
+            }
+        )
 
-    satellites: list[dict[str, str]] = []
-    for device_id in known_ids:
-        label = await _resolve_origin_label(ha_client, area_registry, device_id, None)
+    satellites: list[dict[str, Any]] = []
+    for device_id, entities in by_device.items():
+        label = await _resolve_origin_label(ha_client, {}, device_id, None)
         satellites.append(
             {
                 "device_id": device_id,
                 "label": str(label or device_id),
+                "assist_satellites": entities,
             }
         )
     satellites.sort(key=lambda row: (row.get("label", "").lower(), row.get("device_id", "")))

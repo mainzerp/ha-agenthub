@@ -57,6 +57,7 @@ from app.agents.base import (
     wrap_untrusted_data,
 )
 from app.agents.decorator import agent
+from app.agents.playback_defaults import request_playback, satellite_playback_defaults
 from app.analytics.tracer import _optional_span
 from app.entity.tokens import FuzzyTokenMatcher, entry_field_tokens, normalize_tokenize, token_in_query
 from app.entity.visibility import filter_visible_results
@@ -596,6 +597,12 @@ class ActionableAgent(BaseAgent):
         # executor validation reuses it instead of re-listing the index
         # (previously published by _resolve_relevant_entities).
         set_request_visible_entries(self._allowed_domains, agent_id, visible)
+        playback = None
+        if agent_id in {"media-agent", "music-agent"}:
+            playback = await satellite_playback_defaults(
+                task.context, self._ha_client, visible, agent_id, self._entity_index
+            )
+            request_playback.set(playback)
 
         query_tokens = _recall_query_tokens(task)
         fuzzy = FuzzyTokenMatcher(query_tokens)
@@ -647,9 +654,12 @@ class ActionableAgent(BaseAgent):
             scored.sort(key=_sort_key)
             return scored
 
-        scored = [pair for pair in scored if any(pair[1]) or _in_satellite_area(pair[0])]
-        scored.sort(key=_sort_key)
-        recalled = scored[:_KEYWORD_RECALL_TOP_N]
+        ranked = [pair for pair in scored if any(pair[1]) or _in_satellite_area(pair[0])]
+        ranked.sort(key=_sort_key)
+        recalled = ranked[:_KEYWORD_RECALL_TOP_N]
+        if playback:
+            missing = playback.local_candidates.difference(entry.entity_id for entry, _ in recalled)
+            recalled.extend(pair for pair in scored if pair[0].entity_id in missing)
         return self._with_last_entities(task, recalled, visible)
 
     @staticmethod
@@ -711,6 +721,9 @@ class ActionableAgent(BaseAgent):
         An empty recall yields :meth:`_no_candidates_context`.
         """
         recalled = await self._recall_keyword_candidates(task)
+        playback = request_playback.get()
+        if playback and playback.assistant_control:
+            recalled.append((playback.assistant_control, (0, 0, 0, 0)))
 
         if not recalled:
             return self._no_candidates_context(), []
@@ -724,7 +737,9 @@ class ActionableAgent(BaseAgent):
                 getattr(entry, "friendly_name", "") or entity_id, UNTRUSTED_NAME_MAX_CHARS
             )
             state = sanitize_untrusted_text(getattr(entry, "state", None) or "-", UNTRUSTED_STATE_MAX_CHARS)
-            candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state})")
+            label = playback.labels.get(entity_id) if playback else None
+            suffix = f" [{label}]" if label else ""
+            candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state}){suffix}")
         # An agent that declares no entity-requiring action treats the recall
         # as optional context, not as a closed contract (see
         # ``_OPTIONAL_CANDIDATES_NOTE``).
@@ -772,6 +787,9 @@ class ActionableAgent(BaseAgent):
             elif exact is None:
                 lines.append("")
                 lines.append(_AMBIGUITY_ANNOTATION)
+        if playback:
+            lines.append(await self._load_prompt_async("satellite_playback"))
+            lines.append("Voice volume: separate" if playback.separate_volume else "Voice volume: shared")
         return "\n".join(lines), recalled
 
     def _build_last_entities_context(self, task: DispatchTask) -> str | None:
@@ -1299,6 +1317,7 @@ class ActionableAgent(BaseAgent):
         # requests on the same singleton agent instance stay isolated.
         context_token = _current_task_context_var.set(task.context)
         task_token = _current_task_var.set(task)
+        playback_token = request_playback.set(None)
         # P2 resolver efficiency: clear any inherited visible-entries
         # snapshot; the pre-LLM keyword recall publishes a fresh one
         # for the post-LLM ``resolve_and_validate_entity`` pass-through.
@@ -1341,6 +1360,7 @@ class ActionableAgent(BaseAgent):
             close_approval_collector(approval_token)
             reset_request_candidate_ids(candidate_ids_token)
             reset_request_visible_entries(visible_entries_token)
+            request_playback.reset(playback_token)
             _current_task_var.reset(task_token)
             _current_task_context_var.reset(context_token)
 
@@ -1667,6 +1687,14 @@ class _ConfigurableDomainAgent(ActionableAgent):
     async def _do_execute(self, action, ha_client, entity_index, entity_matcher, *, agent_id, span_collector=None):
         ctx = self._get_current_task_context()
         area_id = ctx.area_id if ctx else None
+        playback = request_playback.get()
+        if agent_id in {"media-agent", "music-agent"} and (action.get("entity_id") or "").startswith("number."):
+            from app.agents.assistant_volume import execute_assistant_volume
+
+            control = playback.assistant_control if playback else None
+            if not control or action["entity_id"] != control.entity_id:
+                return {"success": False, "entity_id": None, "cacheable": False}
+            return await execute_assistant_volume(action, control.entity_id, ha_client, entity_index, agent_id)
 
         kwargs: dict[str, Any] = {
             "preferred_area_id": area_id,
@@ -1694,6 +1722,9 @@ class _ConfigurableDomainAgent(ActionableAgent):
             span_collector=span_collector,
             **filtered,
         )
+        if playback:
+            # Even an unscoped player choice can depend on the originating device.
+            result["cacheable"] = False
         t3 = time.perf_counter()
         logger.debug(
             "_do_execute %s: import=%.1fms prep=%.1fms exec=%.1fms total=%.1fms",

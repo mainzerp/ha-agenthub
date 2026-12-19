@@ -782,8 +782,29 @@ class HARestClient:
         """
         return self._last_entity_registry is not None
 
+    def cached_entity_platform(self, entity_id: str) -> str | None:
+        """Read a playback entity's integration from the current registry snapshot."""
+        registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
+        if registry is None or entity_id in registry.hidden_ids:
+            return None
+        return registry.platforms.get(entity_id)
+
+    def cached_media_player_sources(self, entity_id: str) -> tuple[str, ...]:
+        """Read a Music Assistant player's HA sources, pending agent visibility checks."""
+        registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
+        if registry is None or entity_id in registry.hidden_ids:
+            return ()
+        return tuple(eid for eid in registry.media_player_sources.get(entity_id, ()) if eid not in registry.hidden_ids)
+
+    def cached_is_assistant_volume(self, entity_id: str) -> bool:
+        """Check the ESPHome Assistant Volume identity independently of HA renames."""
+        registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
+        if registry is None or entity_id in registry.hidden_ids:
+            return False
+        return entity_id in registry.assistant_volume_ids
+
     def cached_device_id_for_entity(self, entity_id: str) -> str | None:
-        """Read a satellite or media player's device from the unexpired registry snapshot.
+        """Read a playback entity's device from the unexpired registry snapshot.
 
         Callers must still check agent visibility for the current turn.
         """
@@ -793,7 +814,7 @@ class HARestClient:
         return registry.device_ids.get(entity_id)
 
     def cached_entities_for_device(self, device_id: str) -> tuple[str, ...] | None:
-        """Return satellite and media player IDs for a device, pending agent visibility checks.
+        """Return satellite, player and assistant volume IDs pending agent visibility checks.
 
         None means no current device links are cached. An empty tuple means
         the snapshot has device links but none for this device.

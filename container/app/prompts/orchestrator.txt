@@ -127,6 +127,8 @@ END SEQUENTIAL DELIVERY RULE
 - NEVER add a domain or type word the user did not say — no "Szene", "scene",
   "Licht", "light", "Rollo", "cover", etc. If the user said "Ambiente Wohnen",
   the task says "Ambiente Wohnen", NOT "Szene Ambiente Wohnen".
+- Preserve wording that distinguishes the assistant's own voice, playback
+  and an unspecified volume. Keep pronouns that identify the intended target.
 - Remove filler words; keep the actionable core.
 - Preserve negations and conditional clauses ("if/wenn ... dann").
 - Minimal normalization only for unambiguous units, times, or numbers.

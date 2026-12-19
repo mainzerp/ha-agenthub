@@ -499,6 +499,29 @@ request has priority over this history (`app/agents/turn_scope.py`):
   existing room fallback. The timer agent's visibility rules apply at delivery.
 - Registry invalidation or expiry discards the cached links for targeting.
   Without a usable snapshot the origin lookup uses HA's template helper.
+- Announcement routing checks the latest indexed HA state. It skips unavailable
+  satellites and media players and skips satellites that explicitly lack
+  `ANNOUNCE`. Missing state or feature information still permits an attempt.
+  Area selection applies the same checks to each visible candidate. Follow-up
+  detection remains independent of announcement support.
+- Assist satellite feature flags are runtime metadata. State changes update
+  them without re-embedding entities or adding a per-turn HA status request.
+- Media and music agents use `agents/playback_defaults.py` for requests from
+  a registered Assist satellite. A cold registry gets one refresh attempt.
+  Candidate recall retains visible local players and annotates the listening
+  device, room, playback state and Music Assistant relationships. Registry
+  links use device membership, source entity ID or a unique ESPHome MAC.
+- The domain LLM interprets the request and chooses an `entity_id` or asks a
+  question. `prompts/satellite_playback.txt` describes explicit destinations,
+  active playback, local music and voice volume. The orchestrator preserves
+  pronouns and omitted targets. No additional model call chooses the player.
+- A unique agent-visible ESPHome Assistant Volume number on the originating
+  device joins the candidate list for volume actions only. The executor checks
+  the selected ID against that control and rechecks visibility before writing.
+  A shared volume uses the normal player. Rejected controls never redirect a write.
+- Satellite player actions bypass action caching. Existing `media_player`
+  entries are skipped for satellite requests and for unknown device links.
+  Routing cache lookups remain independent.
 
 ### Voice Follow-Up Questions
 

@@ -33,8 +33,9 @@ class EntityRegistryInfo:
     entity_id -> ``config`` / ``diagnostic`` (other entities are absent).
     ``entity_ids``: every registry entity that is neither hidden nor
     disabled (the ids whose aliases ``get_entity_aliases`` reads).
-    ``device_ids``: visible Assist satellites and media players mapped
-    to their HA devices.
+    ``device_ids`` and ``platforms`` link satellites, media players and
+    ESPHome Assistant Volume controls. ``media_player_sources`` maps
+    Music Assistant players to their registered HA counterparts.
     """
 
     hidden_ids: frozenset[str] = frozenset()
@@ -42,6 +43,9 @@ class EntityRegistryInfo:
     entity_categories: dict[str, str] = field(default_factory=dict)
     entity_ids: frozenset[str] = frozenset()
     device_ids: dict[str, str] = field(default_factory=dict)
+    platforms: dict[str, str] = field(default_factory=dict)
+    media_player_sources: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    assistant_volume_ids: frozenset[str] = frozenset()
 
 
 # Registry entity categories that mark configuration and diagnostic entities
@@ -53,6 +57,34 @@ NON_PRIMARY_ENTITY_CATEGORIES = frozenset({"config", "diagnostic"})
 ENTITY_REGISTRY_ENTRIES_BATCH = 500
 
 
+# ESPHome uses MAC-type-object_id, MAC-type-name or MAC/device_id/type/name.
+_MAC = r"(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2})"
+_ASSISTANT_VOLUME = re.compile(rf"{_MAC}(?:-number-|/0/number/)assistant[ _]volume", re.IGNORECASE)
+_ESPHOME_PLAYER = re.compile(rf"({_MAC})(?:-media_player-|/0/media_player/)", re.IGNORECASE)
+
+
+def _media_player_sources(platforms: dict[str, str], unique_ids: dict[str, str]) -> dict[str, tuple[str, ...]]:
+    """Link MA player IDs only by the original HA entity ID or an exact ESPHome MAC."""
+    by_mac: dict[str, list[str]] = {}
+    for eid, uid in unique_ids.items():
+        if platforms[eid] == "esphome" and (match := _ESPHOME_PLAYER.match(uid)):
+            by_mac.setdefault(match[1].lower().replace(":", ""), []).append(eid)
+
+    sources: dict[str, tuple[str, ...]] = {}
+    for eid, uid in unique_ids.items():
+        if platforms[eid] != "music_assistant":
+            continue
+        # MA's Home Assistant player provider uses the source entity ID verbatim.
+        if uid.startswith("media_player.") and uid in platforms and platforms[uid] != "music_assistant":
+            sources[eid] = (uid,)
+        elif re.fullmatch(_MAC, uid, re.IGNORECASE):
+            # Some Sendspin clients use a MAC as their entire player ID.
+            players = by_mac.get(uid.lower().replace(":", ""), [])
+            if len(players) == 1:
+                sources[eid] = tuple(players)
+    return sources
+
+
 def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
     """Extract visibility, names, categories and playback device links from registry list rows."""
     hidden: set[str] = set()
@@ -60,6 +92,9 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
     user_names: dict[str, str] = {}
     categories: dict[str, str] = {}
     device_ids: dict[str, str] = {}
+    platforms: dict[str, str] = {}
+    player_ids: dict[str, str] = {}
+    assistant_volume_ids: set[str] = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -70,14 +105,24 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
             hidden.add(eid)
         else:
             visible.add(eid)
-            if eid.startswith(("assist_satellite.", "media_player.")):
+            platform = row.get("platform")
+            uid = row.get("unique_id")
+            if (
+                eid.startswith("number.")
+                and platform == "esphome"
+                and isinstance(uid, str)
+                and _ASSISTANT_VOLUME.fullmatch(uid)
+                and re.fullmatch(r"number\.[a-z0-9_]+", eid)
+            ):
+                assistant_volume_ids.add(eid)
+            if eid in assistant_volume_ids or re.fullmatch(r"(?:assist_satellite|media_player)\.[a-z0-9_]+", eid):
                 device_id = row.get("device_id")
-                if (
-                    isinstance(device_id, str)
-                    and re.fullmatch(r"[a-zA-Z0-9_-]+", device_id)
-                    and re.fullmatch(r"[a-z0-9_]+", eid.partition(".")[2])
-                ):
+                if isinstance(device_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", device_id):
                     device_ids[eid] = device_id
+                if isinstance(platform, str) and re.fullmatch(r"[a-z0-9_]+", platform):
+                    platforms[eid] = platform
+                    if eid.startswith("media_player.") and isinstance(uid, str):
+                        player_ids[eid] = uid
         for key in ("name", "original_name"):
             name = row.get(key)
             if isinstance(name, str) and name.strip():
@@ -92,6 +137,9 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
         entity_categories=categories,
         entity_ids=frozenset(visible),
         device_ids=device_ids,
+        platforms=platforms,
+        media_player_sources=_media_player_sources(platforms, player_ids),
+        assistant_volume_ids=frozenset(assistant_volume_ids),
     )
 
 

@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-19 — Resolve satellite playback per request
+
+Give the existing domain LLM visible candidates annotated with HA device
+links and playback states. It interprets the request and chooses the target
+or asks for clarification. This preserves wording and context across languages
+without phrase lists or a second model call. Two Shows can share a room, so
+replaying a previous player action by text or room could control the wrong device.
+
 ## 2026-12-19 — Native satellite support through Home Assistant
 
 Use HA device and entity metadata for satellite context. Keep speech independent

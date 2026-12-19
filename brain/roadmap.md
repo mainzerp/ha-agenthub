@@ -17,9 +17,6 @@ Live pipeline in board format — headings are columns, cards are
 - Satellites 4/7 — Announcements and intercom · priority: P1 · area: voice
   Deliver messages, Drop In and questions to permitted rooms. Next, check
   supported actions. Verify refusal in quiet rooms and answers at the origin.
-- Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
-  Link ESPHome and Music Assistant players. Verify local playback, transfer,
-  group changes and independent voice volume across two rooms.
 - Satellites 6/7 — Native display integration · priority: P1 · area: integration
   Derive optional cards from executed results. Check support for
   [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177) first.
@@ -78,15 +75,21 @@ Live pipeline in board format — headings are columns, cards are
 
 - Satellites 1/7 — Satellite context and discovery · priority: P1 · area: voice
   Associate Assist satellites with devices, areas and available features.
-  First slice implemented locally (SAT-01/03 partial, SAT-06). The registry
-  links satellites and players to devices for timer targeting and delivery.
-  The bridge separates concurrent requests by device. Regression checks in
-  `test_entity_registry_devices.py`, `test_background_announcements.py`,
-  `test_device_executor_fixes.py` and `TestBridgeWaiterOwnership` passed.
-  Next, derive capabilities and availability, then room and device defaults,
-  conversation scope and profiles. Verify identical turns on two real Shows
-  reach their own rooms and a timer rings only at its origin. Hardware untested.
+  `327d6c3` (SAT-01/03 partial, SAT-06) links satellites and players to
+  devices for timer delivery and separates concurrent requests by device.
+  SAT-02/09 in progress. `GET /api/admin/timers/satellites` now reports
+  availability and native announcement and conversation support per entity.
+  Delivery skips known unavailable and unsupported targets. SAT-04/05 now
+  cover room-based light recall and satellite volume defaults. Next, check
+  conversation scope and individual profiles.
+  Verify two Shows with identical commands act in their own rooms, then
+  check offline status and the visible room fallback. Hardware untested.
   [Scope and priorities for all seven packages](satellites.md)
+- Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
+  The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
+  Verify two Shows with music playing and stopped, separate voice volume,
+  an explicit remote player and ambiguous local players. Hardware untested.
+  Next, review unlinked Sendspin players, transfers and group changes.
 
 ## Testing
 

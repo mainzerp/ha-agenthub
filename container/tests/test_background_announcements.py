@@ -85,6 +85,57 @@ class TestAnnounceFailureFallback:
 
 
 class TestVisibleTargeting:
+    @pytest.mark.parametrize(
+        ("state", "features", "expected"),
+        [
+            ("idle", 1, ("assist_satellite.hall", None)),
+            ("processing", 3, ("assist_satellite.hall", None)),
+            ("unavailable", 3, (None, "media_player.hall")),
+            ("idle", 2, (None, "media_player.hall")),
+            ("idle", 0, (None, "media_player.hall")),
+            ("unknown", None, ("assist_satellite.hall", None)),
+            (None, False, ("assist_satellite.hall", None)),
+            (None, -2, ("assist_satellite.hall", None)),
+        ],
+    )
+    async def test_origin_announcement_uses_indexed_features(self, visible, state, features, expected):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = ("assist_satellite.hall", "media_player.hall")
+        entry = SimpleNamespace(state=state, supported_features=features)
+        index = SimpleNamespace(get_by_id_async=AsyncMock(side_effect=[entry, SimpleNamespace(state="idle")]))
+        targets = await ba._resolve_notification_audio_target(
+            ha, media_player=None, origin_device_id="hall", area=None, entity_index=index, kind_label="Timer"
+        )
+        assert targets == expected
+        ha.get_state.assert_not_called()
+        ha.get_states.assert_not_called()
+        ha.render_template.assert_not_called()
+
+    async def test_area_announcement_skips_offline_and_unsupported_satellites(self, visible):
+        entries = [
+            SimpleNamespace(entity_id="assist_satellite.a", area="hall", state="unavailable", supported_features=1),
+            SimpleNamespace(entity_id="assist_satellite.b", area="hall", state="idle", supported_features=2),
+            SimpleNamespace(entity_id="assist_satellite.c", area="hall", state="idle", supported_features=1),
+        ]
+        index = SimpleNamespace(list_entries_async=AsyncMock(return_value=entries))
+        targets = await ba._resolve_notification_audio_target(
+            MagicMock(), media_player=None, origin_device_id=None, area="hall", entity_index=index, kind_label="Timer"
+        )
+        assert targets == ("assist_satellite.c", None)
+        visible.assert_awaited_once_with("timer-agent", "assist_satellite.c", index)
+
+    async def test_offline_origin_player_falls_back_to_available_room_player(self, visible):
+        ha = MagicMock()
+        ha.cached_entities_for_device.return_value = ("media_player.a",)
+        offline = SimpleNamespace(entity_id="media_player.a", area="hall", state="unavailable")
+        online = SimpleNamespace(entity_id="media_player.b", area="hall", state="idle")
+        index = SimpleNamespace(
+            get_by_id_async=AsyncMock(return_value=offline),
+            list_entries_async=AsyncMock(return_value=[offline, online]),
+        )
+        player = await ba._resolve_timer_playback_target(ha, origin_device_id="hall", area="hall", entity_index=index)
+        assert player == "media_player.b"
+
     async def test_cached_origin_beats_other_satellite_in_same_area(self, visible):
         ha = MagicMock()
         ha.cached_entities_for_device.return_value = ("assist_satellite.z", "media_player.z")

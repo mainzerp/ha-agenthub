@@ -60,6 +60,7 @@ _KNOWN_PROMPT_NAMES = (
     "presence",
     "query_expansion",
     "rewrite",
+    "satellite_playback",
     "scene",
     "security",
     "send",

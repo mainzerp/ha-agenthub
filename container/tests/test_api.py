@@ -117,17 +117,19 @@ async def timer_admin_client(db_repository):
 
     ha_client = AsyncMock()
     ha_client.get_area_registry = AsyncMock(return_value={})
+    # Only visible registry entries supply device links for satellites outside the index.
+    ha_client.cached_device_id_for_entity = {
+        "assist_satellite.kitchen_a": "device-dup",
+        "assist_satellite.kitchen_b": "device-dup",
+        "assist_satellite.office": "device-unique",
+    }.get
 
     async def _render_template_side_effect(template: str, variables: dict | None = None):
         vars = variables or {}
         entity_id = vars.get("entity_id", "")
         origin_device_id = vars.get("origin_device_id", "")
-        if entity_id == "assist_satellite.kitchen_a":
-            return "device-dup"
-        if entity_id == "assist_satellite.kitchen_b":
-            return "device-dup"
-        if entity_id == "assist_satellite.office":
-            return "device-unique"
+        if entity_id == "assist_satellite.hidden":
+            return "device-hidden"
         if origin_device_id == "device-dup":
             return "Kitchen Satellite"
         if origin_device_id == "device-unique":
@@ -140,6 +142,7 @@ async def timer_admin_client(db_repository):
             {"entity_id": "assist_satellite.kitchen_a", "attributes": {}},
             {"entity_id": "assist_satellite.kitchen_b", "attributes": {}},
             {"entity_id": "assist_satellite.office", "attributes": {}},
+            {"entity_id": "assist_satellite.hidden", "attributes": {}},
             {"entity_id": "light.kitchen", "attributes": {}},
         ]
     )
@@ -1264,6 +1267,12 @@ class TestAdminTimersAPI:
         assert len(ids) == len(set(ids))
         assert set(ids) == {"device-dup", "device-unique"}
         assert "device-known" not in ids
+        assert {
+            row["device_id"]: [entity["entity_id"] for entity in row["assist_satellites"]] for row in satellites
+        } == {
+            "device-dup": ["assist_satellite.kitchen_a", "assist_satellite.kitchen_b"],
+            "device-unique": ["assist_satellite.office"],
+        }
 
 
 # ===================================================================

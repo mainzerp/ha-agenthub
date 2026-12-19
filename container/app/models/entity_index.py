@@ -53,6 +53,9 @@ class EntityIndexEntry(BaseModel):
     state: str | None = Field(None, description="Current runtime state for background readers that need it")
     has_date: bool = Field(False, description="input_datetime runtime flag")
     has_time: bool = Field(False, description="input_datetime runtime flag")
+    supported_features: int | None = Field(
+        None, exclude=True, description="Runtime assist_satellite feature mask. None means unknown, zero means none."
+    )
     _content_hash: str | None = PrivateAttr(default=None)
 
     @property

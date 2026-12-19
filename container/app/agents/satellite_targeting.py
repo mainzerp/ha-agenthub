@@ -1,4 +1,4 @@
-"""Helpers for resolving an explicitly named assist-satellite target."""
+"""Assist satellite capabilities and explicit target resolution."""
 
 from __future__ import annotations
 
@@ -8,6 +8,32 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.entity.visibility import filter_visible_results
+
+# Home Assistant's AssistSatelliteEntityFeature flags (assist_satellite/const.py).
+_ANNOUNCE = 1
+_START_CONVERSATION = 2
+
+
+@dataclass(frozen=True, slots=True)
+class SatelliteStatus:
+    """Independent HA state and capabilities. None means HA gave no usable evidence."""
+
+    available: bool | None
+    supports_announce: bool | None
+    supports_start_conversation: bool | None
+
+
+def satellite_status(state: object, features: object) -> SatelliteStatus:
+    """Preserve a reported zero mask and keep unknown states distinct from offline."""
+    available = None
+    if isinstance(state, str):
+        if state == "unavailable":
+            available = False
+        elif state in {"idle", "listening", "processing", "responding"}:
+            available = True
+    if not isinstance(features, int) or isinstance(features, bool) or features < 0:
+        return SatelliteStatus(available, None, None)
+    return SatelliteStatus(available, bool(features & _ANNOUNCE), bool(features & _START_CONVERSATION))
 
 
 @dataclass(frozen=True)

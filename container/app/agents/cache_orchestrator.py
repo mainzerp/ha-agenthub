@@ -249,7 +249,17 @@ class CacheOrchestrator:
             return None, None
 
         _check_vis = check_visibility or self.cached_action_is_still_visible
-        _exec_action = exec_cached_action or self.execute_cached_action
+        device_id = task.context.device_id if task and task.context else None
+
+        async def _exec_action(cached_action: CachedAction) -> dict[str, Any] | None:
+            # Action rows have no device binding. Resolve players live on Assist
+            # satellites, including while the device registry is warming up.
+            if device_id and cached_action.entity_id.startswith("media_player."):
+                lookup = getattr(self._ha_client, "cached_entities_for_device", None)
+                linked = lookup(device_id) if lookup else None
+                if linked is None or any(eid.startswith("assist_satellite.") for eid in linked):
+                    return None
+            return await (exec_cached_action or self.execute_cached_action)(cached_action)
 
         async with _optional_span(span_collector, "cache_lookup", agent_id="orchestrator") as cache_span:
             action_hit = await self._cache_manager.try_replay_action(
@@ -257,7 +267,7 @@ class CacheOrchestrator:
                 language=language,
                 requesting_agent_id=requesting_agent_id,
                 origin_area_id=(task.context.area_id if task and task.context else None),
-                origin_device_id=(task.context.device_id if task and task.context else None),
+                origin_device_id=device_id,
                 check_visibility=_check_vis,
                 execute_cached_action=_exec_action,
                 span_collector=span_collector,
@@ -727,13 +737,10 @@ class CacheOrchestrator:
         ``(True, None)`` stores a global row, ``(True, area)`` a row bound to
         the turn's origin area, ``(False, None)`` no action row at all.
 
-        The origin can only influence which entity a turn targets through the
-        satellite AREA: the shared resolver's ``preferred_area_id``
-        tie-breaks and area re-rank, the keyword-recall satellite-area
-        boost, and the "User is speaking from area" prompt line the agent
-        LLM sees. Every one of these can only pull the selection TOWARDS an
-        entity in the origin area; ``device_id`` is used by no entity
-        resolution path. So a target outside the origin area (or a turn
+        Device-dependent media actions are marked non-cacheable before this
+        check. For cacheable actions the origin area can bias selection via
+        ``preferred_area_id``, keyword recall and the agent prompt.
+        A target outside the origin area (or a turn
         without area context) was selected by the wording alone and the row
         is global. A target inside the origin area may have been chosen
         because of it and is bound to that area -- conservatively, even when
