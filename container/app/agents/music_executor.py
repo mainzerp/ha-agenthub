@@ -423,7 +423,8 @@ async def _change_group(
     action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
 ) -> dict:
     action_name = action["action"].lower()
-    domain, service = _MUSIC_ACTION_MAP[action_name]
+    starting_music = action_name == "play_media"
+    domain, service = _MUSIC_ACTION_MAP["group_players" if starting_music else action_name]
     target = action.get("entity_id")
     params = action.get("parameters") or {}
     if not isinstance(target, str) or not target or not isinstance(params, dict):
@@ -447,6 +448,8 @@ async def _change_group(
     if not primary or members is None:
         return _music_failure(f"I could not confirm grouping support on {names[target]}.")
     playing = primary["state"] == "playing"
+    if starting_music and (members not in ([], [target]) or playing or primary["state"] == "paused"):
+        return _music_failure("Choose an idle, ungrouped player to lead the new music group.")
     expected: set[str] = set()
     data = None
     if service == "unjoin":
@@ -461,8 +464,8 @@ async def _change_group(
         for player, state in zip(additions, others, strict=True):
             if not state or player in members or _group_members(state) not in ([], [player]):
                 return _music_failure(f"{names[player]} is not available to join this group.")
-            if state["state"] == "playing":
-                return _music_failure(f"{names[player]} is already playing. I left the group unchanged.")
+            if state["state"] == "playing" or (starting_music and state["state"] == "paused"):
+                return _music_failure(f"{names[player]} already has a session. I left the group unchanged.")
         expected = {*members, *players}
         data = {"group_members": additions}
         speech = f"{', '.join(names[player] for player in additions)} joined {names[target]}."
@@ -486,6 +489,47 @@ async def _change_group(
         "new_state": observed,
         "speech": speech,
         "executed_command": {"domain": domain, "service": service, "entity_id": target, "service_data": data or {}},
+        "cacheable": False,
+    }
+
+
+async def _start_group_playback(
+    action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
+) -> dict:
+    """Form the explicit group first so a failed join cannot start music in just one room."""
+    data = _build_music_service_data(action)
+    media = data.get("media_id")
+    items = media if isinstance(media, list) else [media]
+    if not items or not all(isinstance(item, str) and item.strip() for item in items):
+        return _music_failure("What should I play in those rooms?")
+    if data.get("enqueue", "play") not in ("play", "replace"):
+        return _music_failure("I can only start new playback when creating a group.")
+
+    grouped = await _change_group(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
+    if not grouped["success"]:
+        return grouped
+    leader = grouped["entity_id"]
+    expected = {leader, *action["parameters"]["group_members"]}
+    domain, service = _MUSIC_ACTION_MAP["play_media"]
+    try:
+        async with asyncio.timeout(_PLAY_MEDIA_TIMEOUT_SEC + _GROUP_VERIFY_SEC):
+            result = await call_service_with_verification(
+                ha_client, domain, service, leader, service_data=data, wait_for_state=False
+            )
+            if not result["success"]:
+                return _music_failure("I created the group but could not start the music.")
+            observed = await _verify_group_change(ha_client, leader, expected, keep_playing=True)
+    except TimeoutError:
+        observed = None
+    if observed is None:
+        return _music_failure("I created the group but could not confirm playback in all requested rooms.")
+    return {
+        "success": True,
+        "action": service,
+        "entity_id": leader,
+        "new_state": observed,
+        "speech": "Music is playing on the new group.",
+        "executed_command": {"domain": domain, "service": service, "entity_id": leader, "service_data": data},
         "cacheable": False,
     }
 
@@ -518,6 +562,9 @@ async def execute_music_action(
     action_name = action.get("action", "").lower()
     entity_query = action.get("entity", "")
 
+    params = action.get("parameters")
+    if action_name == "play_media" and isinstance(params, dict) and "group_members" in params:
+        return await _start_group_playback(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
     if action_name in {"join", "group_players", "unjoin"}:
         return await _change_group(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
     if action_name == "transfer_queue":

@@ -268,6 +268,15 @@ While music plays in the kitchen, say “Play this in the living room too.” Th
 
 The music agent needs access to the speakers. They must support synchronized grouping with one another in Music Assistant. Two working individual players may use incompatible playback protocols.
 
+### Select a floor or a named set of rooms
+
+Assign each Music Assistant player to its Home Assistant area. Assign the areas to a floor, or give several areas the same label, such as “Living spaces”. Apply the label to the areas themselves. A label on a device alone does not group its room.
+
+- “Play this on the ground floor too” adds rooms to current playback.
+- “Play jazz in Living spaces” starts a new selection on the speakers in areas with that label.
+
+For new playback across multiple rooms, start with idle, ungrouped speakers. The assistant checks the new group before starting music. If the music fails to start, the group can remain in place. If several speakers in a room could be meant, name the players explicitly.
+
 ### Timers
 
 ![Timers page for managing alarms and wake briefing](screenshots/15_timers.png)

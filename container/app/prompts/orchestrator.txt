@@ -108,8 +108,9 @@ RULE 6 — Multiple intents:
 - Do not split conditional commands ("if X, then Y") into separate intents.
 - Route moving music, sharing current playback with more rooms, grouping speakers
   and removing them from a music group to music-agent. Preserve the direction of
-  each change and whether playback should continue at the source. Keep all rooms
-  involved in one change together in a single task.
+  each change and whether playback should continue at the source. Keep a request
+  for music across rooms, a floor or a room group in one music-agent task.
+  Preserve floor and room group names verbatim, including any exclusions.
 
 SEQUENTIAL DELIVERY RULE:
 - When content must be produced and then delivered (message, notification,

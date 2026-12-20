@@ -616,7 +616,10 @@ class HARestClient:
         template = (
             "{% set ns = namespace(items=[]) %}"
             "{% for a in areas() %}"
-            "{% set ns.items = ns.items + [{'id': a, 'name': area_name(a)}] %}"
+            "{% set name = area_name(a) %}"
+            "{% set floor = floor_name(name) if name and floor_name is defined else none %}"
+            "{% set tags = labels(a) | map('label_name') | list if labels is defined and 'label_name' is filter else [] %}"
+            "{% set ns.items = ns.items + [{'id': a, 'name': name, 'floor': floor, 'labels': tags}] %}"
             "{% endfor %}"
             "{{ ns.items | tojson }}"
         )
@@ -627,10 +630,23 @@ class HARestClient:
                 aid = row.get("id")
                 name = row.get("name")
                 if aid and name:
-                    result[str(aid)] = str(name)
+                    floor = row.get("floor")
+                    labels = row.get("labels")
+                    tags = (
+                        tuple(tag for tag in labels if isinstance(tag, str) and tag) if isinstance(labels, list) else ()
+                    )
+                    result[str(aid)] = (str(name), floor if isinstance(floor, str) else "", tags)
             return result
 
-        return await self._fetch_registry_lookup("area_registry", template, _parse)
+        areas = await self._fetch_registry_lookup("area_registry", template, _parse)
+        return {aid: name for aid, (name, _, _) in areas.items()}
+
+    def cached_music_areas(self) -> dict[str, tuple[str, tuple[str, ...]]] | None:
+        """Return current floor and label names by area ID, never the last-good fallback."""
+        areas = self._registry_cache_get("area_registry")
+        if areas is None:
+            return None
+        return {aid: (floor, labels) for aid, (_, floor, labels) in areas.items()}
 
     async def get_entity_aliases(self) -> dict[str, list[str]]:
         """Return ``{entity_id: [alias, ...]}`` from HA's entity registry.

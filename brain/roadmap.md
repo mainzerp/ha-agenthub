@@ -115,7 +115,12 @@ Live pipeline in board format — headings are columns, cards are
   add the living room, add a third room, then keep only the kitchen. Check
   synchronization, uninterrupted source playback and actual membership after
   each step. Also try grouping two idle players and an incompatible pair.
-  Hardware checks pending. Next, review floor and room targets (MUS-07).
+  MUS-07 uses HA floors and labels on areas. Hardware checks pending:
+  put two idle Shows on one floor and label two areas across floors. Ask for
+  new music on the floor, then test the label separately. Verify membership,
+  playback and that the third Show stays out of each requested set. Also try
+  extending existing playback to a floor. Next, review title and artist
+  queries (MUS-09).
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

@@ -567,6 +567,16 @@ request has priority over this history (`app/agents/turn_scope.py`):
   The leader must report the existing and new members and retain any active
   playback. `unjoin` calls `media_player.unjoin` on one follower and checks
   its membership. The action cache rejects both services on write and replay.
+- `get_area_registry` also caches the HA floor name and area label names.
+  The music agent keeps visible Music Assistant players with these facts in
+  recall even when the request names no individual room. The existing LLM
+  interprets the floor or room group and selects explicit player IDs. No
+  floor or label selector is passed to HA.
+- `play_media` with `parameters.group_members` creates a new group of
+  unoccupied players, verifies membership, then sends one playback command
+  to the leader. Confirmation requires both playback and the requested
+  membership. A playback failure leaves the group in place. The combined
+  action is never cached.
 - A unique agent-visible ESPHome Assistant Volume number on the originating
   device joins the candidate list for volume actions only. The executor checks
   the selected ID against that control and rechecks visibility before writing.

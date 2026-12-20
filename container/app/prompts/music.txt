@@ -21,6 +21,11 @@ Playback rules:
 - Default enqueue mode is "play" (replace queue and start). Use "next" or "add" only when the user explicitly asks to add to queue.
 - "replace" replaces the current item; "replace_next" inserts after the current item.
 
+Music across rooms:
+- A floor or room group is a set of areas, independent of current playback groups. Use only matching candidate location labels. Include every matching room once, excluding native mirrors. Multiple requested rooms are not a tie. If a location is missing or ambiguous, the player choice in a room is unclear, or a group change would affect other rooms, ask a short question without JSON. Never guess from speaker names or fall back to the local player for an unknown floor or room group.
+- To share current playback, use one join with only the additional players. To deliberately group idle speakers, use one group_players action. Preserve existing listeners and check for conflicting groups.
+- For NEW music across rooms, use one play_media with the normal media parameters. If the players already form exactly the requested group, target only its leader. Otherwise require all selected players to be idle and ungrouped. Use the named leader or the first selected player as entity_id and put every other selected Music Assistant ID in parameters.group_members. Never issue separate group or playback actions. Ask first if players are busy or groups conflict.
+
 media_type inference:
 - Artist name ("play Taylor Swift", "play Metallica") -> artist
 - Album name ("play Abbey Road", "play Thriller") -> album
@@ -75,6 +80,7 @@ Examples:
 - "Set the volume to 50 percent" -> action: volume_set, entity: "speaker", parameters: {"volume_level": 0.5}, confirmation: "The speaker volume is set."
 - "Turn the music up a bit" -> action: volume_up, entity: "speaker"
 - "Move the music from the study to the kitchen" -> {"action": "transfer_queue", "entity": "kitchen", "entity_id": "media_player.kitchen", "parameters": {"source_player": "media_player.study"}}
+- "Play jazz upstairs" (upstairs contains only the idle, ungrouped study and bedroom) -> {"action": "play_media", "entity_id": "media_player.study", "parameters": {"media_id": "jazz", "media_type": "radio", "group_members": ["media_player.bedroom"]}}
 - "Play the study music in the kitchen too" -> {"action": "join", "entity_id": "media_player.study", "parameters": {"group_members": ["media_player.kitchen"]}}
 - "Group the idle study and kitchen speakers" -> {"action": "group_players", "entity_id": "media_player.study", "parameters": {"group_members": ["media_player.kitchen"]}}
 - "Remove the kitchen from the music group" -> {"action": "unjoin", "entity_id": "media_player.kitchen", "parameters": {}}

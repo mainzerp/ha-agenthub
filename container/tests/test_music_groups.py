@@ -1,7 +1,7 @@
 """Music Assistant group actions validate every player and verify the resulting membership."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -61,10 +61,12 @@ def players(monkeypatch):
         call_service=AsyncMock(return_value=[]),
     )
 
-    async def execute(action, target, *members):
+    async def execute(action, target, *members, **parameters):
         request = {"action": action, "entity_id": target}
         if members:
-            request["parameters"] = {"group_members": list(members)}
+            parameters["group_members"] = list(members)
+        if parameters:
+            request["parameters"] = parameters
         token = set_request_candidate_ids(rooms.recalled)
         try:
             return await execute_music_action(request, ha, index, None, agent_id="music-agent")
@@ -208,3 +210,102 @@ async def test_join_failure_never_retries_or_claims_success(players):
 
     assert (await players.execute("join", LEADER, KITCHEN))["success"] is False
     players.ha.call_service.assert_awaited_once()
+
+
+MEDIA = {"media_id": "Evening jazz", "media_type": "playlist"}
+JOIN = call("media_player", "join", LEADER, {"group_members": [KITCHEN, HALL]})
+PLAY = call("music_assistant", "play_media", LEADER, MEDIA)
+
+
+@pytest.fixture
+def multiroom(players):
+    players.before = _states()
+    players.after = _states(LEADER, KITCHEN, HALL, playing=False)
+    players.playing = _states(LEADER, KITCHEN, HALL)
+    players.ha.call_service.side_effect = [[], [players.playing[LEADER]]]
+
+    async def state(entity_id):
+        stages = (players.before, players.after, players.playing)
+        return stages[players.ha.call_service.await_count][entity_id]
+
+    players.ha.get_state.side_effect = state
+    return players
+
+
+async def test_play_media_creates_group_then_plays_once_on_leader(multiroom):
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, **MEDIA)
+
+    assert multiroom.ha.call_service.await_args_list == [JOIN, PLAY]
+    assert result["success"] is True
+    assert result["cacheable"] is False
+
+
+@pytest.mark.parametrize("members", [None, [], KITCHEN, [KITCHEN, None], [KITCHEN, KITCHEN], [LEADER]])
+async def test_invalid_group_members_never_fall_back_to_single_player(multiroom, members):
+    result = await multiroom.execute("play_media", LEADER, group_members=members, **MEDIA)
+
+    assert result["success"] is False
+    multiroom.ha.call_service.assert_not_awaited()
+
+
+async def test_missing_media_id_never_creates_group(multiroom):
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, media_type="playlist")
+
+    assert result["success"] is False
+    multiroom.ha.call_service.assert_not_awaited()
+
+
+@pytest.mark.parametrize("entity_id", [LEADER, HALL])
+@pytest.mark.parametrize("problem", ["playing", "paused", "grouped", "hidden", "unrecalled", "wrong platform"])
+async def test_group_playback_rejects_any_ineligible_room_before_writing(multiroom, entity_id, problem):
+    if problem == "hidden":
+        multiroom.hidden.add(entity_id)
+    elif problem == "unrecalled":
+        multiroom.recalled.remove(entity_id)
+    elif problem == "wrong platform":
+        multiroom.platforms[entity_id] = "cast"
+    elif problem == "grouped":
+        multiroom.before = _states(entity_id, EXISTING, playing=False)
+    else:
+        multiroom.before[entity_id]["state"] = problem
+
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, **MEDIA)
+
+    assert result["success"] is False
+    multiroom.ha.call_service.assert_not_awaited()
+
+
+@pytest.mark.parametrize("problem", ["failed", "unverified"])
+async def test_group_playback_waits_for_confirmed_group(multiroom, problem):
+    if problem == "failed":
+        multiroom.ha.call_service.side_effect = TimeoutError
+    else:
+        multiroom.after = _states(LEADER, KITCHEN, playing=False)
+
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, **MEDIA)
+
+    assert result["success"] is False
+    assert multiroom.ha.call_service.await_args_list == [JOIN]
+
+
+async def test_failed_playback_reports_existing_group_without_retry_or_rollback(multiroom):
+    multiroom.ha.call_service.side_effect = [[], RuntimeError("playback failed")]
+    multiroom.playing = multiroom.after
+
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, **MEDIA)
+
+    assert multiroom.ha.call_service.await_args_list == [JOIN, PLAY]
+    assert result["success"] is False
+    assert result["cacheable"] is False
+    assert "group" in result["speech"].lower()
+
+
+@pytest.mark.parametrize("problem", ["lost member", "leader idle"])
+async def test_playback_rechecks_live_group_after_successful_service_response(multiroom, problem):
+    multiroom.playing = _states(LEADER, KITCHEN) if problem == "lost member" else multiroom.after
+
+    result = await multiroom.execute("play_media", LEADER, KITCHEN, HALL, **MEDIA)
+
+    assert multiroom.ha.call_service.await_args_list == [JOIN, PLAY]
+    assert result["success"] is False
+    assert result["cacheable"] is False

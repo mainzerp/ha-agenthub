@@ -75,6 +75,10 @@ from app.security.redaction import REDACTED, is_sensitive_key, redact_sensitive_
 
 logger = logging.getLogger(__name__)
 
+_request_music_areas: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "request_music_areas", default=None
+)
+
 _JSON_FENCE_RE = re.compile(r"```json\s*\n?.*?\n?\s*```", re.DOTALL)
 _RAW_JSON_OBJ_RE = re.compile(r'\{[^{}]*"action"\s*:.*?\}', re.DOTALL)
 
@@ -649,6 +653,9 @@ class ActionableAgent(BaseAgent):
                 continue
             scored.append((entry, _hits(entry, exact_name)))
         scored = _drop_outranked_unavailable(scored)
+        area_labels = await self._music_area_labels(scored) if agent_id == "music-agent" else {}
+        if area_labels and (labels := _request_music_areas.get()) is not None:
+            labels.update(area_labels)
 
         if len(visible) <= _KEYWORD_RECALL_MAX_INJECT:
             scored.sort(key=_sort_key)
@@ -660,6 +667,8 @@ class ActionableAgent(BaseAgent):
         if playback or agent_id == "music-agent":
             keep = set(playback.local_candidates) if playback else set()
             if agent_id == "music-agent":
+                # Floor and room group names need not occur in any player's name or area tokens.
+                keep.update(area_labels)
                 # A transfer may name only the destination. Keep every possible playing source
                 # so the model can distinguish a unique source from several active queues.
                 keep.update(
@@ -675,6 +684,39 @@ class ActionableAgent(BaseAgent):
             keep.difference_update(entry.entity_id for entry, _ in recalled)
             recalled.extend(pair for pair in scored if pair[0].entity_id in keep)
         return self._with_last_entities(task, recalled, visible)
+
+    async def _music_area_labels(self, scored: list[tuple[Any, RecallScore]]) -> dict[str, str]:
+        """Keep visible Music Assistant players on named floors or in labelled areas recallable."""
+        cached = getattr(self._ha_client, "cached_music_areas", None)
+        if not callable(cached):
+            return {}
+        players = [
+            entry for entry, _ in scored if _entry_area(entry) and self._is_music_assistant_player(entry.entity_id)
+        ]
+        if not players:
+            return {}
+        try:
+            areas = cached()
+            if areas is None:
+                await self._ha_client.get_area_registry()
+                areas = cached()
+        except Exception:
+            logger.debug("Music area registry unavailable", exc_info=True)
+            return {}
+        if not isinstance(areas, dict):
+            return {}
+        labels = {}
+        for entry in players:
+            floor, groups = areas.get(_entry_area(entry), ("", ()))
+            facts = []
+            if floor:
+                facts.append(f"floor: {sanitize_untrusted_text(floor, UNTRUSTED_NAME_MAX_CHARS)}")
+            if groups:
+                names = (sanitize_untrusted_text(name, UNTRUSTED_NAME_MAX_CHARS) for name in groups)
+                facts.append(f"room groups: {', '.join(names)}")
+            if facts:
+                labels[entry.entity_id] = ", ".join(facts)
+        return labels
 
     def _is_music_assistant_player(self, entity_id: str) -> bool:
         platform = getattr(self._ha_client, "cached_entity_platform", None)
@@ -765,7 +807,13 @@ class ActionableAgent(BaseAgent):
         is rejected fail-closed by the executor, without a matcher re-run).
         An empty recall yields :meth:`_no_candidates_context`.
         """
-        recalled = await self._recall_keyword_candidates(task)
+        # Keep recall and rendering on the same per-task registry snapshot.
+        area_labels: dict[str, str] = {}
+        token = _request_music_areas.set(area_labels)
+        try:
+            recalled = await self._recall_keyword_candidates(task)
+        finally:
+            _request_music_areas.reset(token)
         playback = request_playback.get()
         if playback and playback.assistant_control:
             recalled.append((playback.assistant_control, (0, 0, 0, 0)))
@@ -790,6 +838,12 @@ class ActionableAgent(BaseAgent):
             if entity_id in group_labels:
                 label = f"{label}, {group_labels[entity_id]}"
             suffix = f" [{label}]" if label else ""
+            if music and _entry_area(entry) and self._is_music_assistant_player(entity_id):
+                area = getattr(entry, "area_name", None) or _entry_area(entry)
+                location = f"area: {sanitize_untrusted_text(area, UNTRUSTED_NAME_MAX_CHARS)}"
+                if entity_id in area_labels:
+                    location += f", {area_labels[entity_id]}"
+                suffix += f" [{location}]"
             candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state}){suffix}")
         # An agent that declares no entity-requiring action treats the recall
         # as optional context, not as a closed contract (see

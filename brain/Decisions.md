@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Use Home Assistant floors and area labels for music
+
+Home Assistant already owns area membership. A shared area label lets the
+owner define overlapping sets of rooms without a second group registry.
+Expose those names as facts about visible Music Assistant players so the
+existing LLM can interpret the request and select explicit speaker IDs.
+For new music, verify the group before starting one queue on its leader.
+This prevents a failed join from starting music in only the first room.
+
 ## 2026-12-20 — Extend active playback through native player groups
 
 Moving a queue stops the original player. To keep it playing, the music LLM
