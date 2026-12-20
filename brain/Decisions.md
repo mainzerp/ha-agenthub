@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Explicit source and destination for Music Assistant transfers
+
+Home Assistant can pick the first playing source when a transfer omits it.
+That could move another room's music outside the agent's visible choices.
+The existing music LLM therefore supplies both IDs. Use one native queue
+transfer to preserve the queue and leave playback position to Music Assistant.
+Reject an already playing destination to avoid interrupting another listener.
+A transfer depends on both players' current states and cannot be replayed.
+
 ## 2026-12-20 — The filler is a neutral wait phrase, not an echo of the request
 
 Live voice tests with `filler.threshold_ms` at 0 put a filler in front of

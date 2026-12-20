@@ -105,8 +105,12 @@ Live pipeline in board format — headings are columns, cards are
   worked without a question; "spiel Musik" asked for an artist; a named room
   is still untested. The filler echoed the request; its prompt now forbids
   that (image `test-filler-prompt`). Verify: with `filler.threshold_ms` 0,
-  the spoken filler names no request content and promises nothing. Next,
-  review transfers and group changes.
+  the spoken filler names no request content and promises nothing.
+  MUS-05 uses a native Music Assistant queue transfer. Hardware check pending:
+  play a playlist in the kitchen, ask to move it to the idle living room,
+  check that the kitchen stops and the destination continues the track and
+  queue. With two active sources and no source named, expect a question.
+  Next, review adding a room (MUS-06) and group changes (MUS-04).
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

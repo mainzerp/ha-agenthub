@@ -657,10 +657,23 @@ class ActionableAgent(BaseAgent):
         ranked = [pair for pair in scored if any(pair[1]) or _in_satellite_area(pair[0])]
         ranked.sort(key=_sort_key)
         recalled = ranked[:_KEYWORD_RECALL_TOP_N]
-        if playback:
-            missing = playback.local_candidates.difference(entry.entity_id for entry, _ in recalled)
-            recalled.extend(pair for pair in scored if pair[0].entity_id in missing)
+        if playback or agent_id == "music-agent":
+            keep = set(playback.local_candidates) if playback else set()
+            if agent_id == "music-agent":
+                # A transfer may name only the destination. Keep every possible playing source
+                # so the model can distinguish a unique source from several active queues.
+                keep.update(
+                    entry.entity_id
+                    for entry, _ in scored
+                    if entry.state == "playing" and self._is_music_assistant_player(entry.entity_id)
+                )
+            keep.difference_update(entry.entity_id for entry, _ in recalled)
+            recalled.extend(pair for pair in scored if pair[0].entity_id in keep)
         return self._with_last_entities(task, recalled, visible)
+
+    def _is_music_assistant_player(self, entity_id: str) -> bool:
+        platform = getattr(self._ha_client, "cached_entity_platform", None)
+        return callable(platform) and platform(entity_id) == "music_assistant"
 
     @staticmethod
     def _with_last_entities(
@@ -731,6 +744,7 @@ class ActionableAgent(BaseAgent):
         # Friendly names and states are untrusted (anyone who can rename a
         # device or set a text state controls them): delimited and bounded.
         candidate_lines = []
+        label_music_players = not playback and self.agent_card.agent_id == "music-agent"
         for idx, (entry, _hits) in enumerate(recalled, start=1):
             entity_id = getattr(entry, "entity_id", "") or ""
             friendly_name = sanitize_untrusted_text(
@@ -738,6 +752,8 @@ class ActionableAgent(BaseAgent):
             )
             state = sanitize_untrusted_text(getattr(entry, "state", None) or "-", UNTRUSTED_STATE_MAX_CHARS)
             label = playback.labels.get(entity_id) if playback else None
+            if label_music_players and self._is_music_assistant_player(entity_id):
+                label = "Music Assistant"
             suffix = f" [{label}]" if label else ""
             candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state}){suffix}")
         # An agent that declares no entity-requiring action treats the recall
@@ -2023,7 +2039,8 @@ class MediaAgent(_ConfigurableDomainAgent):
     description=(
         "Controls music playback via Music Assistant: play, pause, skip, volume, "
         "shuffle, repeat, library search, queue management, playlist/artist/album "
-        "selection. Reports current track info and lists music players."
+        "selection, and moving current music playback to another room or speaker. "
+        "Reports current track info and lists music players."
     ),
     skills=[
         "music_playback",

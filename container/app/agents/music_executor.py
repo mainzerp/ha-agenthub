@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _MUSIC_ACTION_MAP: dict[str, tuple[str, str]] = {
     "play_media": ("music_assistant", "play_media"),
+    "transfer_queue": ("music_assistant", "transfer_queue"),
     "search": ("music_assistant", "search"),
     "volume_set": ("media_player", "volume_set"),
     "volume_up": ("media_player", "volume_up"),
@@ -277,6 +278,92 @@ def _relative_volume_level(state_resp: Any, delta: float) -> float | None:
     return round(min(1.0, max(0.0, float(current) + delta)), 2)
 
 
+def _transfer_failure(speech: str) -> dict:
+    return {"success": False, "entity_id": None, "new_state": None, "speech": speech, "cacheable": False}
+
+
+async def _transfer_queue(
+    action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
+) -> dict:
+    """Move a live queue between two independently validated Music Assistant players."""
+    params = action.get("parameters")
+    source = params.get("source_player") if isinstance(params, dict) else None
+    target = action.get("entity_id")
+    # HA defaults an omitted source to the first playing player, even outside the agent's candidate set.
+    if not isinstance(source, str) or not isinstance(target, str) or not source or not target or source == target:
+        return _transfer_failure("Which player is playing the music and where should I move it?")
+
+    if entity_index is None or not agent_id:
+        return _transfer_failure("I could not check access to the players.")
+
+    names = {}
+    for player in (source, target):
+        resolved = await resolve_and_validate_entity(
+            "",
+            entity_index,
+            entity_matcher,
+            agent_id,
+            _ACTION_DOMAINS,
+            _validate_domain,
+            span_collector=span_collector,
+            direct_entity_id=player,
+        )
+        if resolved["entity_id"] != player:
+            return _transfer_failure("I could not identify both players for this transfer.")
+        names[player] = resolved["friendly_name"]
+
+    if any(ha_client.cached_entity_platform(player) is None for player in names):
+        try:
+            await ha_client.get_entity_registry()
+        except TimeoutError:
+            return _transfer_failure("I could not check the Music Assistant players in time.")
+    if any(ha_client.cached_entity_platform(player) != "music_assistant" for player in names):
+        return _transfer_failure("Both players must belong to Music Assistant.")
+
+    before, destination = await asyncio.gather(
+        _read_player_state(ha_client, source), _read_player_state(ha_client, target)
+    )
+    if not before or before.get("state") != "playing":
+        return _transfer_failure(f"I could not confirm active playback on {names[source]}.")
+    inactive_states = {"idle", "paused", "off", "standby"}
+    if not destination or destination.get("state") not in inactive_states:
+        if destination and destination.get("state") == "playing":
+            return _transfer_failure(f"{names[target]} is already playing. I left both players unchanged.")
+        return _transfer_failure(f"{names[target]} is not ready for a transfer.")
+
+    domain, service = _MUSIC_ACTION_MAP["transfer_queue"]
+    data = {"source_player": source, "auto_play": True}
+    try:
+        verify = await asyncio.wait_for(
+            call_service_with_verification(
+                ha_client,
+                domain,
+                service,
+                target,
+                service_data=data,
+                expected_state="playing",
+                previous_state=destination["state"],
+            ),
+            timeout=_PLAY_MEDIA_TIMEOUT_SEC,
+        )
+    except TimeoutError:
+        return _transfer_failure("Music Assistant has not confirmed the transfer yet.")
+    if not verify["success"]:
+        return _transfer_failure(failure_speech(service, names[target], verify))
+    after = await _read_player_state(ha_client, source)
+    if not verify["verified"] or not after or after.get("state") not in inactive_states:
+        return _transfer_failure("I sent the transfer request but could not confirm that playback moved.")
+    return {
+        "success": True,
+        "action": service,
+        "entity_id": target,
+        "new_state": "playing",
+        "speech": f"Playback moved from {names[source]} to {names[target]}.",
+        "executed_command": {"domain": domain, "service": service, "entity_id": target, "service_data": data},
+        "cacheable": False,
+    }
+
+
 async def execute_music_action(
     action: dict,
     ha_client: Any,
@@ -304,6 +391,9 @@ async def execute_music_action(
     """
     action_name = action.get("action", "").lower()
     entity_query = action.get("entity", "")
+
+    if action_name == "transfer_queue":
+        return await _transfer_queue(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
 
     # Read-only actions (no service call)
     if action_name in _READ_ACTIONS:

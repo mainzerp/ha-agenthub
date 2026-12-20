@@ -549,6 +549,14 @@ request has priority over this history (`app/agents/turn_scope.py`):
   question. `prompts/satellite_playback.txt` describes explicit destinations,
   active playback, local music and voice volume. The orchestrator preserves
   pronouns and omitted targets. No additional model call chooses the player.
+- For `transfer_queue`, `music-agent` retains visible playing Music Assistant
+  players in recall, including sources outside the requesting room. The same
+  LLM selects `parameters.source_player` and the destination `entity_id`.
+  The executor validates both IDs against the candidates, visibility and HA
+  integration, then checks current states in parallel. It calls
+  `music_assistant.transfer_queue` once with explicit source and autoplay.
+  Confirmation requires playback at the destination and an inactive source.
+  Transfers are excluded from action caching.
 - A unique agent-visible ESPHome Assistant Volume number on the originating
   device joins the candidate list for volume actions only. The executor checks
   the selected ID against that control and rechecks visibility before writing.

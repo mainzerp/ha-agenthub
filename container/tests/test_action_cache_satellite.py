@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.agents.cache_orchestrator import CacheOrchestrator
-from app.models.cache import CachedAction
+from app.cache.cache_manager import ActionReplayRejected, CacheManager
+from app.models.cache import ActionCacheEntry, CachedAction
 
 
 @pytest.mark.parametrize(
@@ -51,3 +52,64 @@ async def test_cached_action_respects_assist_origin(device_id, linked, entity_id
         client.cached_entities_for_device.assert_called_once_with(device_id)
     else:
         client.cached_entities_for_device.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_queue_transfer_is_never_action_cached():
+    manager = AsyncMock()
+    cache = CacheOrchestrator(cache_manager=manager, ha_client=Mock())
+    cache._get_bool_setting_impl = AsyncMock(return_value=True)
+    action = {
+        "action": "transfer_queue",
+        "entity_id": "media_player.office",
+        "executed_command": {
+            "domain": "music_assistant",
+            "service": "transfer_queue",
+            "entity_id": "media_player.office",
+            "service_data": {"source_player": "media_player.kitchen"},
+        },
+        "success": True,
+        "cacheable": False,
+    }
+
+    stored, _ = await cache.store_after_dispatch(
+        user_text="Move music from kitchen to office",
+        language="en",
+        target_agent="music-agent",
+        condensed_task="Transfer the kitchen queue to the office",
+        confidence=1.0,
+        speech="Moved the music.",
+        action_executed=action,
+        has_error=False,
+    )
+
+    assert not stored
+    manager.store_action_async.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_imported_queue_transfer_is_invalidated_before_replay():
+    manager = CacheManager(Mock())
+    entry = ActionCacheEntry(
+        query_text="Move the music here",
+        language="en",
+        agent_id="music-agent",
+        response_text="Moved the music.",
+        cached_action=CachedAction(
+            service="music_assistant/transfer_queue",
+            entity_id="media_player.office",
+            service_data={"source_player": "media_player.kitchen"},
+        ),
+    )
+    manager.action_cache.lookup_with_id = Mock(return_value=("row", entry, 1.0))
+    manager.action_cache.invalidate_by_entry_id = Mock()
+    execute = AsyncMock(return_value={"success": True})
+
+    result = await manager.try_replay_action(
+        query_text=entry.query_text, check_visibility=AsyncMock(return_value=True), execute_cached_action=execute
+    )
+
+    execute.assert_not_awaited()
+    assert isinstance(result, ActionReplayRejected)
+    assert result.reason == "invalid_command"
+    manager.action_cache.invalidate_by_entry_id.assert_called_once_with("row")
