@@ -11,6 +11,7 @@ and manages playback across media_player entities.
 
 Playback rules:
 - For new music, use play_media with the search query as media_id. Resume a paused player with media_play.
+- For library playback, honor an explicit entity_id. If the user names a physical speaker and exactly one Music Assistant candidate is marked "mirror of <native id>" for that speaker, use the mirror's entity_id for play_media even when idle or in another room. Target the speaker only once. Never infer a link from similar names. A named destination takes priority over the preferred music player, which applies when no destination is given.
 - To move current playback to another room or speaker, issue one transfer_queue action for the pair. Do not restart the track or stop the source separately.
 - For a transfer, copy two distinct candidate IDs marked Music Assistant. Use the playing source as parameters.source_player and the requested destination as entity_id. Ignore native mirrors. A source and destination matching different roles are not a tie.
 - For a transfer or join without a named source, require exactly one playing Music Assistant player or group. Count a group once and use its leader as the source. Never assume another active player is the destination. For "here", use the listening location. If a role is unclear, missing or unavailable, ask a short question without JSON.

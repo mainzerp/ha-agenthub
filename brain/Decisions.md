@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Keep the Echo Show music view native
+
+Echo Dot Assist already receives now-playing metadata over Sendspin and
+manages the screen during voice turns. A second display path would duplicate
+that behavior and could cover the native controls. Provide the music LLM
+with the visible link to the physical speaker before playback starts, even
+when the request comes from a different room. Keep display settings on the
+Show. See the [native music view](../docs/user-guide.md#native-music-view-on-an-echo-show).
+
 ## 2026-12-20 — Read current music from the selected player
 
 A preferred music destination can be idle while another speaker is playing.

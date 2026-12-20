@@ -549,6 +549,12 @@ request has priority over this history (`app/agents/turn_scope.py`):
   question. `prompts/satellite_playback.txt` describes explicit destinations,
   active playback, local music and voice volume. The orchestrator preserves
   pronouns and omitted targets. No additional model call chooses the player.
+- For library playback, recall keeps the visible Music Assistant counterpart
+  of a named physical speaker even while it is idle in another room.
+  `music_player_mirrors` uses a single visible registry source or a manual
+  `linked_player` with one visible native player on a registered satellite.
+  The music LLM chooses the destination. The executor does not rewrite it or
+  push a separate display update.
 - For current music questions the existing music LLM selects an exact player
   and `query_music_state` with `parameters.detail` set to `track` (title and
   artist), `title` or `artist`. It treats a group or a linked pair as one

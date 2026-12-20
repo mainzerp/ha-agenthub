@@ -12,6 +12,7 @@ import inspect as _inspect
 import logging
 import re
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
@@ -57,7 +58,7 @@ from app.agents.base import (
     wrap_untrusted_data,
 )
 from app.agents.decorator import agent
-from app.agents.playback_defaults import request_playback, satellite_playback_defaults
+from app.agents.playback_defaults import music_player_mirrors, request_playback, satellite_playback_defaults
 from app.analytics.tracer import _optional_span
 from app.entity.tokens import FuzzyTokenMatcher, entry_field_tokens, normalize_tokenize, token_in_query
 from app.entity.visibility import filter_visible_results
@@ -75,8 +76,15 @@ from app.security.redaction import REDACTED, is_sensitive_key, redact_sensitive_
 
 logger = logging.getLogger(__name__)
 
-_request_music_areas: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
-    "request_music_areas", default=None
+
+@dataclass(slots=True)
+class _MusicFacts:
+    areas: dict[str, str] = field(default_factory=dict)
+    mirrors: dict[str, str] = field(default_factory=dict)
+
+
+_request_music_facts: contextvars.ContextVar[_MusicFacts | None] = contextvars.ContextVar(
+    "request_music_facts", default=None
 )
 
 _JSON_FENCE_RE = re.compile(r"```json\s*\n?.*?\n?\s*```", re.DOTALL)
@@ -653,9 +661,10 @@ class ActionableAgent(BaseAgent):
                 continue
             scored.append((entry, _hits(entry, exact_name)))
         scored = _drop_outranked_unavailable(scored)
-        area_labels = await self._music_area_labels(scored) if agent_id == "music-agent" else {}
-        if area_labels and (labels := _request_music_areas.get()) is not None:
-            labels.update(area_labels)
+        if agent_id == "music-agent":
+            music = _request_music_facts.get() or _MusicFacts()
+            music.areas = await self._music_area_labels(scored)
+            music.mirrors = await music_player_mirrors(self._ha_client, visible)
 
         if len(visible) <= _KEYWORD_RECALL_MAX_INJECT:
             scored.sort(key=_sort_key)
@@ -668,11 +677,13 @@ class ActionableAgent(BaseAgent):
             keep = set(playback.local_candidates) if playback else set()
             if agent_id == "music-agent":
                 # Floor and room group names need not occur in any player's name or area tokens.
-                keep.update(area_labels)
+                keep.update(music.areas)
                 # An unscoped track question can also refer to a native player.
                 keep.update(entry.entity_id for entry, _ in scored if entry.state == "playing")
                 # A named or playing group may include idle followers outside the recall limit.
                 selected = keep.union(entry.entity_id for entry, _ in recalled)
+                keep.update(player for player, source in music.mirrors.items() if source in selected)
+                selected.update(keep)
                 for entry, _ in scored:
                     if entry.entity_id in selected:
                         keep.update(getattr(entry, "group_members", ()))
@@ -716,21 +727,6 @@ class ActionableAgent(BaseAgent):
     def _is_music_assistant_player(self, entity_id: str) -> bool:
         platform = getattr(self._ha_client, "cached_entity_platform", None)
         return callable(platform) and platform(entity_id) == "music_assistant"
-
-    def _music_mirror_labels(self, recalled: list[tuple[Any, RecallScore]], local: frozenset[str]) -> dict[str, str]:
-        """Describe active mirrors outside the satellite's own links using only visible registry facts."""
-        sources = getattr(self._ha_client, "cached_media_player_sources", None)
-        if not callable(sources):
-            return {}
-        playing = {entry.entity_id for entry, _ in recalled if entry.state == "playing"}
-        labels = {}
-        for eid in playing.difference(local):
-            if not self._is_music_assistant_player(eid):
-                continue
-            linked = sources(eid)
-            if isinstance(linked, tuple) and len(linked) == 1 and linked[0] in playing:
-                labels[eid] = f"mirror of {linked[0]}"
-        return labels
 
     def _music_group_labels(self, recalled: list[tuple[Any, RecallScore]]) -> dict[str, str]:
         """Describe a group only when all its members are visible Music Assistant candidates."""
@@ -818,12 +814,12 @@ class ActionableAgent(BaseAgent):
         An empty recall yields :meth:`_no_candidates_context`.
         """
         # Keep recall and rendering on the same per-task registry snapshot.
-        area_labels: dict[str, str] = {}
-        token = _request_music_areas.set(area_labels)
+        facts = _MusicFacts()
+        token = _request_music_facts.set(facts)
         try:
             recalled = await self._recall_keyword_candidates(task)
         finally:
-            _request_music_areas.reset(token)
+            _request_music_facts.reset(token)
         playback = request_playback.get()
         if playback and playback.assistant_control:
             recalled.append((playback.assistant_control, (0, 0, 0, 0)))
@@ -836,8 +832,7 @@ class ActionableAgent(BaseAgent):
         candidate_lines = []
         music = self.agent_card.agent_id == "music-agent"
         group_labels = self._music_group_labels(recalled) if music else {}
-        local = playback.local_candidates if playback else frozenset()
-        mirror_labels = self._music_mirror_labels(recalled, local) if music else {}
+        candidate_ids = {entry.entity_id for entry, _ in recalled} if facts.mirrors else set()
         for idx, (entry, _hits) in enumerate(recalled, start=1):
             entity_id = getattr(entry, "entity_id", "") or ""
             friendly_name = sanitize_untrusted_text(
@@ -847,8 +842,9 @@ class ActionableAgent(BaseAgent):
             label = playback.labels.get(entity_id) if playback else None
             if music and not playback and self._is_music_assistant_player(entity_id):
                 label = "Music Assistant"
-            if entity_id in mirror_labels:
-                label = f"{label}, {mirror_labels[entity_id]}"
+            source = facts.mirrors.get(entity_id)
+            if source in candidate_ids and "mirror of " not in (label or ""):
+                label = f"{label or 'Music Assistant'}, mirror of {source}"
             if entity_id in group_labels:
                 label = f"{label}, {group_labels[entity_id]}"
             suffix = f" [{label}]" if label else ""
@@ -857,8 +853,8 @@ class ActionableAgent(BaseAgent):
                 location = f"area: {sanitize_untrusted_text(area, UNTRUSTED_NAME_MAX_CHARS)}"
                 if not playback and task.context and task.context.area_id == _entry_area(entry):
                     location += ", in this room"
-                if entity_id in area_labels:
-                    location += f", {area_labels[entity_id]}"
+                if entity_id in facts.areas:
+                    location += f", {facts.areas[entity_id]}"
                 suffix += f" [{location}]"
             candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state}){suffix}")
         # An agent that declares no entity-requiring action treats the recall

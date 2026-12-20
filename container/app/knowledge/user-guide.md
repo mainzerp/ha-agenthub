@@ -253,6 +253,14 @@ Settings of devices that are no longer satellites in Home Assistant appear under
 
 Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason, except players chosen as a satellite's **Linked player**. An unlinked player is not treated as a satellite's own player; voice requests can still reach it by name or room.
 
+### Native music view on an Echo Show
+
+With [Echo Dot Assist and Music Assistant](https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/wiki/Echo-Show-music.md), the Show receives track information over Sendspin. Play on the Show's Music Assistant player. A preferred speaker in another room plays there instead. If needed, use **Linked player** above to associate the Show with its Music Assistant player.
+
+For automatic artwork on the built-in face, choose **Screen → Music on the screen while it plays → In place of the face** in the [Echo settings](https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/wiki/Echo-Show.md#music-on-the-screen). Automatic opening is off by default. A voice request can briefly bring back the face. The Show controls the screen itself.
+
+To check the setup, play the same track directly in Music Assistant and then by voice from another room. If the screen differs, compare the selected player with the Show's linked player.
+
 ### Identify the current music
 
 Ask “What's playing?” for the title and artist, “Who sings this?” for the artist, or “What's the song called?” for the title. The assistant checks the player again each time. It can identify a paused track and tells you when information is missing.

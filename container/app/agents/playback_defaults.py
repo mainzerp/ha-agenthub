@@ -97,6 +97,51 @@ async def satellite_playback_defaults(
         return None
 
 
+async def music_player_mirrors(ha_client: Any, visible: list[EntityIndexEntry]) -> dict[str, str]:
+    """Map visible Music Assistant players to their physical speakers, including idle remote ones."""
+    platform = getattr(ha_client, "cached_entity_platform", None)
+    if not callable(platform):
+        return {}
+    players = {entry.entity_id for entry in visible if entry.entity_id.startswith("media_player.")}
+    music = {eid for eid in players if platform(eid) == "music_assistant"}
+    native = players - music
+    if not music or not native:
+        return {}
+
+    mirrors = {}
+    sources = getattr(ha_client, "cached_media_player_sources", None)
+    if callable(sources):
+        for eid in music:
+            linked = sources(eid)
+            if isinstance(linked, tuple) and len(linked) == 1 and linked[0] in native:
+                mirrors[eid] = linked[0]
+
+    # Universal player IDs may have no registry source. A profile identifies the speaker,
+    # whereas a preferred destination can be a completely different device.
+    members_for = getattr(ha_client, "cached_entities_for_device", None)
+    if not callable(members_for):
+        return mirrors
+    try:
+        profiles = await SatelliteProfileRepository.list_all()
+    except Exception:
+        logger.debug("Satellite profiles unavailable for music links", exc_info=True)
+        return mirrors
+    claimed = set()
+    for device_id, profile in profiles.items():
+        player = profile.linked_player
+        if not player or player not in music:
+            continue
+        members = members_for(device_id)
+        if not isinstance(members, tuple) or not any(e.startswith("assist_satellite.") for e in members):
+            continue
+        own = native.intersection(members)
+        mirrors.pop(player, None)
+        if player not in claimed and len(own) == 1 and player not in members:
+            mirrors[player] = next(iter(own))
+        claimed.add(player)
+    return mirrors
+
+
 async def _load_profile(device_id: str) -> SatelliteProfile:
     """Return the satellite's profile; a failure yields an empty profile so the other defaults survive."""
     try:

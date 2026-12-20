@@ -124,7 +124,12 @@ Live pipeline in board format — headings are columns, cards are
   skip a track and ask who sings it. Verify the new artist, no unrelated
   player settings and no playback changes. Repeat with a named remote room,
   two independent sessions and a paused player. Hardware checks pending.
-  Next, check the native Show music view during playback (MUS-10).
+  MUS-10 keeps [native music display](../docs/user-guide.md#native-music-view-on-an-echo-show)
+  on the Show. The music agent now sees idle remote links before playback.
+  Hardware check pending: compare a direct Music Assistant start with a voice
+  request from a different Show targeting that same idle speaker. Confirm
+  artwork, track changes and return to the music page after a question on
+  the playing Show. Check the actual target in the trace if they differ.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.
