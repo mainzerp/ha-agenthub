@@ -395,6 +395,17 @@ class TestDashboardTemplateRendering:
         assert 'x-if="sat.activity && sat.activity.agenthub"' in html
         assert 'x-text="agentHubTimingLine(sat.activity)"' in html
         assert "AgentHub processing time" in html
+        assert "Assist pipeline timings" in html
+        assert '@click="loadPipelines()"' in html and '@click="loadTimings()"' in html
+        assert '@change="selectPipeline($event.target.value)"' in html
+        assert "Speech-to-text (STT) includes listening" in html
+        assert "HA intent includes agent processing and Home Assistant overhead" in html
+        assert "text-to-speech (TTS) stage before streamed audio is ready" in html
+        assert "do not measure time to audible playback" in html
+        for field in ("stt_ms", "intent_ms", "tts_ms"):
+            assert f'x-text="duration(run.{field})"' in html
+        assert 'x-show="timingsPartial"' in html
+        assert "No Assist pipelines found" in html and "No recent runs available" in html
         assert "Excludes speech recognition, speech synthesis and playback." in html
         assert html.count("window.dashboardApi.json('/api/admin/satellites')") == 1
         assert "x-html" not in html
@@ -982,6 +993,104 @@ def _run_dashboard_asset(asset: str, setup: str, assertions: str) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_assist_pipeline_timings_are_opt_in_and_keep_zero_values():
+    _run_dashboard_script(
+        "satellites.html",
+        r"""
+        const assert = require('node:assert/strict');
+        const overview = '/api/admin/satellites';
+        const requests = [];
+        let poll;
+        global.setInterval = fn => { poll = fn; return 1; };
+        global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+        global.window = { dashboardApi: { json: async url => {
+            requests.push(url);
+            if (url === overview) return { satellites: [{ device_id: 'a', name: 'Den speaker' }] };
+            if (url.endsWith('/pipelines')) {
+                return { pipelines: [{ id: 'one' }, { id: 'two & more' }], preferred_pipeline: 'two & more' };
+            }
+            return { runs: [{ device_id: 'a', stt_ms: 0, intent_ms: 1280, tts_ms: null }], partial: true };
+        } } };
+        (async () => {
+            const page = satellitesPage();
+            await page.init();
+            poll();
+            await page.loadTimings();
+            assert.deepEqual(requests, [overview, overview]);
+            await page.loadPipelines();
+            assert.equal(page.pipelineId, 'two & more');
+            assert.equal(page.timingRuns, null);
+            assert.deepEqual(requests.slice(2), [overview + '/pipelines']);
+            await page.loadTimings();
+            assert.equal(requests[3], overview + '/pipeline-timings?pipeline_id=two%20%26%20more');
+            assert.equal(page.timingsPartial, true);
+            const run = page.timingRuns[0];
+            assert.equal(page.runDevice(run.device_id), 'Den speaker');
+            assert.equal(page.runDevice('other'), 'other');
+            assert.equal(page.runDevice(null), 'Unknown device');
+            const ts = '2026-01-02T03:04:05Z';
+            assert.equal(page.runTime(ts), new Date(ts).toLocaleString());
+            assert.equal(page.runTime(null), '—');
+            assert.equal(page.duration(run.stt_ms), '0 ms');
+            assert.equal(page.duration(run.intent_ms), '1.28 s');
+            assert.equal(page.duration(run.tts_ms), '—');
+            poll();
+            assert.deepEqual(requests.slice(4), [overview]);
+            page.selectPipeline('one');
+            assert.equal(page.timingRuns, null);
+            assert.equal(page.timingsPartial, false);
+            assert.equal(requests.length, 5);
+            page.destroy();
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """,
+    )
+
+
+def test_assist_pipeline_timings_clear_stale_runs_and_recover_from_errors():
+    _run_dashboard_script(
+        "satellites.html",
+        r"""
+        const assert = require('node:assert/strict');
+        const api = {};
+        global.window = { dashboardApi: api };
+        (async () => {
+            const page = satellitesPage();
+            const detail = 'Check Home Assistant administrator access.';
+            api.json = async () => { throw { status: 503, detail }; };
+            await page.loadPipelines();
+            assert.equal(page.pipelineError, detail);
+            assert.equal(page.loadingPipelines, false);
+            api.json = async () => ({ pipelines: [] });
+            await page.loadPipelines();
+            assert.deepEqual(page.pipelines, []);
+            assert.equal(page.pipelineId, '');
+            assert.equal(page.pipelineError, '');
+            api.json = async () => ({ pipelines: [{ id: 'a' }, { id: 'b' }], preferred_pipeline: null });
+            await page.loadPipelines();
+            assert.equal(page.pipelineId, 'a');
+            let resolveOld;
+            api.json = () => new Promise(resolve => { resolveOld = resolve; });
+            const oldRequest = page.loadTimings();
+            page.selectPipeline('b');
+            page.selectPipeline('a');
+            api.json = async () => ({ runs: [], partial: false });
+            await page.loadTimings();
+            resolveOld({ runs: [{ device_id: 'stale' }], partial: true });
+            await oldRequest;
+            assert.deepEqual(page.timingRuns, []);
+            assert.equal(page.timingsPartial, false);
+            api.json = async () => { throw new Error('offline'); };
+            await page.loadTimings();
+            assert.equal(page.timingRuns, null);
+            assert.equal(page.loadingTimings, false);
+            assert.match(page.pipelineError, /Home Assistant connection and administrator access/);
+            page.selectPipeline('b');
+            assert.equal(page.pipelineError, '');
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """,
+    )
 
 
 def test_satellite_processing_time_handles_missing_partial_and_zero_samples():

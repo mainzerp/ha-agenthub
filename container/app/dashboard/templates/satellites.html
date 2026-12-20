@@ -27,6 +27,51 @@
         The Home Assistant entity registry is not loaded yet, so device links may be incomplete. Refresh in a moment.
     </div>
 
+    <section class="card mb-md" aria-labelledby="assist-timings-heading">
+        <div class="section-header">
+            <h2 class="section-title mt-0 mb-0" id="assist-timings-heading">Assist pipeline timings</h2>
+            <button type="button" class="btn btn-sm btn-secondary" @click="loadPipelines()" :disabled="loadingPipelines"
+                    x-text="loadingPipelines ? 'Loading...' : pipelines ? 'Refresh pipelines' : 'Load pipelines'">Load pipelines</button>
+        </div>
+        <p class="text-muted text-sm m-0">Inspect up to 10 recent runs on demand. Requires Home Assistant administrator access.</p>
+        <div class="sat-settings-row mt-sm" x-show="pipelines && pipelines.length" x-cloak>
+            <label class="form-label" for="assist-pipeline">Pipeline</label>
+            <select id="assist-pipeline" class="form-select sat-settings-select" :disabled="loadingPipelines"
+                    @change="selectPipeline($event.target.value)">
+                <template x-for="pipeline in (pipelines || [])" :key="pipeline.id">
+                    <option :value="pipeline.id" :selected="pipeline.id === pipelineId" x-text="pipeline.name || pipeline.id"></option>
+                </template>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" :disabled="!pipelineId || loadingTimings" @click="loadTimings()"
+                    x-text="loadingTimings ? 'Loading...' : 'Load timings'">Load timings</button>
+        </div>
+        <div class="alert alert-error mt-sm mb-0" role="alert" x-show="pipelineError" x-text="pipelineError" x-cloak></div>
+        <div role="status" x-cloak>
+            <p class="text-muted mt-sm mb-0" x-show="pipelines && !pipelines.length">No Assist pipelines found.</p>
+            <p class="alert alert-warning mt-sm mb-0" x-show="timingsPartial">Some run data could not be retrieved. Results may be incomplete.</p>
+            <p class="text-muted mt-sm mb-0" x-show="timingRuns && !timingRuns.length">No recent runs available for this pipeline.</p>
+        </div>
+        <div x-show="timingRuns && timingRuns.length" x-cloak>
+            <p class="text-muted text-sm mt-sm">Speech-to-text (STT) includes listening. HA intent includes agent processing and Home Assistant overhead. Home Assistant can end the text-to-speech (TTS) stage before streamed audio is ready. These stages do not measure time to audible playback. A dash means timing is unavailable.</p>
+            <div class="table-container-flush">
+                <table class="data-table data-table--stack" aria-label="Recent Assist pipeline runs">
+                    <thead><tr><th>Device</th><th>Started (local)</th><th>STT</th><th>HA intent</th><th>TTS</th></tr></thead>
+                    <tbody>
+                        <template x-for="(run, index) in (timingRuns || [])" :key="index">
+                            <tr>
+                                <td data-label="Device" class="cell-title" x-text="runDevice(run.device_id)"></td>
+                                <td data-label="Started (local)" x-text="runTime(run.started_at)"></td>
+                                <td data-label="STT" x-text="duration(run.stt_ms)"></td>
+                                <td data-label="HA intent" x-text="duration(run.intent_ms)"></td>
+                                <td data-label="TTS" x-text="duration(run.tts_ms)"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
     <!-- Loading -->
     <div x-show="!loaded && !error" class="sat-grid" aria-busy="true">
         <div class="skeleton skeleton-card"></div>
@@ -312,6 +357,14 @@ function satellitesPage() {
 
     return {
         satellites: [],
+        pipelines: null,
+        pipelineId: '',
+        loadingPipelines: false,
+        loadingTimings: false,
+        pipelineError: '',
+        timingRuns: null,
+        timingsPartial: false,
+        _timingRequest: 0,
         unlinked: [],
         mediaPlayers: [],
         orphaned: [],
@@ -379,6 +432,68 @@ function satellitesPage() {
                 this.lastLoadMs = Date.now();
                 this.refreshing = false;
             }
+        },
+
+        // Only explicit button clicks request Assist diagnostics. The overview keeps its own polling cycle.
+        async loadPipelines() {
+            if (this.loadingPipelines) return;
+            this.loadingPipelines = true;
+            this.selectPipeline('');
+            this.pipelines = null;
+            try {
+                var data = await window.dashboardApi.json('/api/admin/satellites/pipelines');
+                this.pipelines = data.pipelines || [];
+                var preferred = this.pipelines.find(p => p.id === data.preferred_pipeline);
+                if (this.pipelines.length) this.pipelineId = (preferred || this.pipelines[0]).id;
+            } catch (e) {
+                this.showPipelineError(e);
+            } finally {
+                this.loadingPipelines = false;
+            }
+        },
+
+        selectPipeline(id) {
+            // Invalidate even a pending response for a pipeline selected again later.
+            this._timingRequest++;
+            this.pipelineId = id;
+            this.pipelineError = '';
+            this.timingRuns = null;
+            this.timingsPartial = false;
+            this.loadingTimings = false;
+        },
+
+        async loadTimings() {
+            if (!this.pipelineId || this.loadingTimings) return;
+            this.selectPipeline(this.pipelineId);
+            this.loadingTimings = true;
+            var request = this._timingRequest;
+            try {
+                var data = await window.dashboardApi.json(
+                    '/api/admin/satellites/pipeline-timings?pipeline_id=' + encodeURIComponent(this.pipelineId)
+                );
+                if (request !== this._timingRequest) return;
+                this.timingRuns = data.runs || [];
+                this.timingsPartial = data.partial === true;
+            } catch (e) {
+                if (request === this._timingRequest) this.showPipelineError(e);
+            } finally {
+                if (request === this._timingRequest) this.loadingTimings = false;
+            }
+        },
+
+        showPipelineError(e) {
+            if (e.code === 'auth_expired') return;
+            this.pipelineError = e.detail || 'Check the Home Assistant connection and administrator access, then try again.';
+        },
+
+        runDevice(id) {
+            var device = this.satellites.find(sat => sat.device_id === id);
+            return (device && device.name) || id || 'Unknown device';
+        },
+
+        runTime(timestamp) {
+            var date = new Date(timestamp);
+            return timestamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
         },
 
         // Saved value of one profile field; a missing key (older backend) counts as no player.
@@ -652,16 +767,17 @@ function satellitesPage() {
             return turns + (turns === 1 ? ' request' : ' requests') + ' in the last ' + activity.window_days + ' days';
         },
 
+        duration(ms) {
+            if (!Number.isFinite(ms) || ms < 0) return '—';
+            return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+        },
+
         agentHubTimingLine(activity) {
             var timing = activity && activity.agenthub;
             if (!timing) return '';
             var samples = timing.samples;
             if (samples === 0) return '0 timing samples';
-            function duration(ms) {
-                if (!Number.isFinite(ms) || ms < 0) return '—';
-                return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
-            }
-            var line = 'Typical (P50) ' + duration(timing.p50_ms) + ' · P95 ' + duration(timing.p95_ms);
+            var line = 'Typical (P50) ' + this.duration(timing.p50_ms) + ' · P95 ' + this.duration(timing.p95_ms);
             if (Number.isInteger(samples) && samples > 0) {
                 line += ' · ' + samples + (samples === 1 ? ' sample' : ' samples');
             }

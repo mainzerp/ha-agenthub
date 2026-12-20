@@ -11,17 +11,19 @@ stores the per-satellite settings (``SatelliteProfile``) read by the voice path.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import ConfigDict
 
 from app.agents.satellite_targeting import satellite_status
 from app.db.repository import SatelliteProfileRepository, TraceSummaryRepository
 from app.entity.visibility import entity_is_visible
 from app.ha_client.devices import DeviceDirectory, get_device_directory
+from app.ha_client.pipeline_timings import parse_pipeline_run
 from app.ha_client.websocket import EntityRegistryInfo
 from app.models.satellite_profile import SatelliteProfile
 
@@ -30,6 +32,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 ACTIVITY_WINDOW_DAYS = 7
+_PIPELINE_TIMEOUT_S = 8.0
+_PIPELINE_RUN_LIMIT = 10
+_PIPELINE_UNAVAILABLE = "Assist diagnostics unavailable. Check the Home Assistant connection and administrator access."
 _TIMER_AGENT = "timer-agent"
 _PLAYBACK_AGENTS = ("media-agent", "music-agent")
 _RELATION_ORDER = {"device": 0, "linked": 1, "music_assistant": 2, "room": 3}
@@ -206,6 +211,98 @@ def _device_available(satellites: list[dict[str, Any]]) -> bool | None:
     if flags and all(flag is False for flag in flags):
         return False
     return None
+
+
+async def _pipeline_command(client: Any, command: str, **params: str) -> dict[str, Any]:
+    """Keep raw debug responses and HA errors out of admin responses and logs."""
+    try:
+        result = await client.send_ws_command(command, **params)
+    except Exception:
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE) from None
+    if not isinstance(result, dict):
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE)
+    return result
+
+
+@router.get("/satellites/pipelines")
+async def get_satellite_pipelines(request: Request):
+    """Offer pipeline names only after the admin opens diagnostics."""
+    client = getattr(request.app.state, "ha_client", None)
+    try:
+        async with asyncio.timeout(_PIPELINE_TIMEOUT_S):
+            result = await _pipeline_command(client, "assist_pipeline/pipeline/list")
+    except TimeoutError:
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE) from None
+    if not isinstance(result.get("pipelines"), list):
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE)
+    pipelines = []
+    for item in result["pipelines"]:
+        if isinstance(item, dict) and isinstance(pid := item.get("id"), str) and pid:
+            name = item.get("name")
+            pipelines.append({"id": pid, "name": name if isinstance(name, str) and name else pid})
+    preferred = result.get("preferred_pipeline")
+    if not any(item["id"] == preferred for item in pipelines):
+        preferred = None
+    return {"pipelines": pipelines, "preferred_pipeline": preferred}
+
+
+async def _recent_pipeline_timings(client: Any, pipeline_id: str) -> dict[str, Any]:
+    registry, loaded = await _load_registry(client)
+    if not loaded:
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE)
+    satellites = {
+        eid: device_id
+        for eid, device_id in registry.device_ids.items()
+        if eid.startswith("assist_satellite.") and eid not in registry.hidden_ids and device_id
+    }
+    if not satellites:
+        return {"runs": [], "partial": False}
+    history = await _pipeline_command(client, "assist_pipeline/pipeline_debug/list", pipeline_id=pipeline_id)
+    if not isinstance(history.get("pipeline_runs"), list):
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE)
+
+    # HA keeps runs in insertion order. Bound both the sample and in-flight requests.
+    run_ids = []
+    for item in reversed(history["pipeline_runs"]):
+        run_id = item.get("pipeline_run_id") if isinstance(item, dict) else None
+        if isinstance(run_id, str) and run_id and run_id not in run_ids:
+            run_ids.append(run_id)
+            if len(run_ids) == _PIPELINE_RUN_LIMIT:
+                break
+    slots = asyncio.Semaphore(3)
+
+    async def read_run(run_id: str) -> tuple[bool, dict[str, Any] | None]:
+        async with slots:
+            try:
+                result = await _pipeline_command(
+                    client, "assist_pipeline/pipeline_debug/get", pipeline_id=pipeline_id, pipeline_run_id=run_id
+                )
+            except HTTPException:
+                return False, None
+            events = result.get("events")
+            if not isinstance(events, list):
+                return False, None
+            return True, parse_pipeline_run(events, satellites)
+
+    results = await asyncio.gather(*(read_run(rid) for rid in run_ids))
+    if results and not any(ok for ok, _ in results):
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE)
+    runs = [run for _, run in results if run is not None]
+    runs.sort(key=lambda run: run["started_at"], reverse=True)
+    return {"runs": runs, "partial": any(not ok for ok, _ in results)}
+
+
+@router.get("/satellites/pipeline-timings")
+async def get_satellite_pipeline_timings(
+    request: Request, pipeline_id: Annotated[str, Query(min_length=1, max_length=128)]
+):
+    """Read one pipeline on demand, independently of dashboard polling and voice turns."""
+    client = getattr(request.app.state, "ha_client", None)
+    try:
+        async with asyncio.timeout(_PIPELINE_TIMEOUT_S):
+            return await _recent_pipeline_timings(client, pipeline_id)
+    except TimeoutError:
+        raise HTTPException(503, _PIPELINE_UNAVAILABLE) from None
 
 
 @router.get("/satellites")

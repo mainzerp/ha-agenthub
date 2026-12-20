@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Read Assist stage timings on demand
+
+Use the selected pipeline's [HA debug events](https://github.com/home-assistant/core/blob/dev/homeassistant/components/assist_pipeline/websocket_api.py) only on explicit admin request.
+The debug payload can include transcripts and audio URLs. Extract durations
+in memory and discard the payload. Resolve the origin from the same run's
+satellite or device identity. A conversation can span turns and two Shows
+can run simultaneously, so neither the conversation ID nor a nearby timestamp
+can join these events to an AgentHub trace. Keep the two views separate.
+
 ## 2026-12-20 — Compare processing time by originating satellite
 
 Use existing trace summaries at dashboard read time to avoid adding work to

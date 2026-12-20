@@ -253,6 +253,18 @@ Settings of devices that are no longer satellites in Home Assistant appear under
 
 Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason, except players chosen as a satellite's **Linked player**. An unlinked player is not treated as a satellite's own player; voice requests can still reach it by name or room.
 
+#### Compare Assist timings across devices
+
+On **Satellites**, choose **Load pipelines**, select the Assist pipeline used by your speakers and choose **Load timings**. Repeat **Load timings** after another voice request. Automatic page refreshes leave this snapshot alone. The Home Assistant account used by AgentHub needs administrator access to read pipeline debug data.
+
+The table checks up to ten recent runs of that pipeline across all devices. It shows completed, successful runs that can be matched to a visible satellite. Use the local start time and device name to compare with Home Assistant's debug view. A dash means the stage was absent.
+
+- **STT** includes listening, so longer commands can increase this time.
+- **HA intent** includes Home Assistant overhead and the selected conversation agent. The separate seven-day AgentHub figures measure backend processing only.
+- **TTS** covers the Home Assistant text-to-speech stage. Streaming audio may still be loading when it ends. The table cannot tell when the speaker became audible.
+
+AgentHub reads the selected pipeline's debug events on demand. It discards the raw events after extracting timings and sends no transcripts or audio links to the dashboard.
+
 ### Native music view on an Echo Show
 
 With [Echo Dot Assist and Music Assistant](https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/wiki/Echo-Show-music.md), the Show receives track information over Sendspin. Play on the Show's Music Assistant player. A preferred speaker in another room plays there instead. If needed, use **Linked player** above to associate the Show with its Music Assistant player.

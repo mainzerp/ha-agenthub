@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -106,6 +107,20 @@ class TestReceiveLoop:
 
 
 class TestSendCommand:
+    async def test_cancelled_command_releases_only_its_pending_response(self):
+        client = HAWebSocketClient()
+        client._ws = MagicMock(closed=False, send_json=AsyncMock())
+        other = asyncio.get_running_loop().create_future()
+        client._pending_responses[999] = other
+        task = asyncio.create_task(client.send_command("assist_pipeline/pipeline_debug/list", pipeline_id="demo"))
+        await asyncio.sleep(0)
+        assert len(client._pending_responses) == 2
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert client._pending_responses == {999: other}
+        assert not other.done()
+
     async def test_send_command_lifecycle(self):
         """Unconnected returns None; success path; TimeoutError; generic exception; success=False."""
         client = HAWebSocketClient()

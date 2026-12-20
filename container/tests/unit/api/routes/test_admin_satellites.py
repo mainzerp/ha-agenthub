@@ -1,7 +1,9 @@
 """Admin satellites overview and profile settings: devices, players, visibility, activity, profiles."""
 
+import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import aiosqlite
 import httpx
@@ -367,6 +369,168 @@ async def test_activity_exposes_duration_after_trace_flush(db_repository, monkey
     assert before["agenthub"] == {"samples": 0, "p50_ms": None, "p95_ms": None}
     assert after["last_duration_ms"] == 0.0
     assert after["agenthub"] == {"samples": 1, "p50_ms": 0.0, "p95_ms": 0.0}
+
+
+PIPELINES = "/api/admin/satellites/pipelines"
+TIMINGS = "/api/admin/satellites/pipeline-timings"
+PIPELINE = "voice-pipeline"
+LIST_RUNS = "assist_pipeline/pipeline_debug/list"
+GET_RUN = "assist_pipeline/pipeline_debug/get"
+
+
+def _debug_run(second, device_id="dev1", satellite_id=SAT):
+    def event(kind, offset, **data):
+        return {"type": kind, "timestamp": f"2026-12-19T10:15:{second + offset:02d}+00:00", "data": data}
+
+    return {
+        "events": [
+            event("run-start", 0, pipeline=PIPELINE, satellite_id=satellite_id, tts_output={"token": "private-token"}),
+            event("stt-start", 0),
+            event("stt-end", 1, stt_output={"text": "private-transcript"}),
+            event("intent-start", 1, device_id=device_id, satellite_id=satellite_id, intent_input="private-transcript"),
+            event("intent-end", 3),
+            event("tts-start", 3, tts_input="private-speech"),
+            event("tts-end", 6),
+            event("run-end", 6),
+        ]
+    }
+
+
+def _debug_commands(runs):
+    async def command(msg_type, *, pipeline_id, pipeline_run_id=None):
+        assert pipeline_id == PIPELINE
+        if msg_type == LIST_RUNS:
+            return {
+                "pipeline_runs": [
+                    {"pipeline_run_id": key, "timestamp": f"2026-12-19T10:15:{i:02d}+00:00"}
+                    for i, key in enumerate(runs)
+                ]
+            }
+        assert msg_type == GET_RUN
+        return runs[pipeline_run_id]
+
+    return AsyncMock(side_effect=command)
+
+
+async def test_pipeline_picker_only_fetches_names_and_ids_on_demand():
+    request, ha, _ = _request()
+    pipeline = {"id": PIPELINE, "name": "Kitchen"}
+    ha.send_ws_command = AsyncMock(
+        return_value={"pipelines": [{**pipeline, "conversation_engine": "private"}], "preferred_pipeline": PIPELINE}
+    )
+    async with _client(request) as client:
+        assert (await client.get("/api/admin/satellites")).status_code == 200
+        ha.send_ws_command.assert_not_called()
+        response = await client.get(PIPELINES)
+
+    assert response.status_code == 200
+    assert response.json() == {"pipelines": [pipeline], "preferred_pipeline": PIPELINE}
+    ha.send_ws_command.assert_awaited_once_with("assist_pipeline/pipeline/list")
+
+
+async def test_pipeline_timings_keep_concurrent_visible_satellites_and_no_content():
+    second = "assist_satellite.den"
+    hidden = "assist_satellite.hidden"
+    rows = [
+        *_registry_rows(),
+        _row(second, "sat-2", "esphome", "dev2"),
+        _row(hidden, "sat-3", "esphome", "dev3", hidden_by="user"),
+    ]
+    request, ha, _ = _request(rows=rows)
+    runs = {
+        "first": _debug_run(0),
+        "second": _debug_run(1, "dev2", second),
+        "hidden": _debug_run(2, "dev3", hidden),
+        "missing": _debug_run(3, "unknown", "assist_satellite.missing"),
+    }
+    ha.send_ws_command = _debug_commands(runs)
+    async with _client(request) as client:
+        response = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+
+    assert response.status_code == 200
+    assert "private-" not in response.text
+    body = response.json()
+    assert set(body) == {"runs", "partial"}
+    assert body["partial"] is False
+    assert [r["device_id"] for r in body["runs"]] == ["dev2", "dev1"]
+    for run, second in zip(body["runs"], [1, 0], strict=True):
+        assert datetime.fromisoformat(run.pop("started_at")) == datetime(2026, 12, 19, 10, 15, second, tzinfo=UTC)
+        assert set(run) == {"device_id", "stt_ms", "intent_ms", "tts_ms"}
+        assert (run["stt_ms"], run["intent_ms"], run["tts_ms"]) == (1000, 2000, 3000)
+    assert ha.send_ws_command.await_args_list[0] == call(LIST_RUNS, pipeline_id=PIPELINE)
+    assert ha.send_ws_command.await_count == 1 + len(runs)
+    for run_id in runs:
+        ha.send_ws_command.assert_any_await(GET_RUN, pipeline_id=PIPELINE, pipeline_run_id=run_id)
+
+
+async def test_pipeline_timings_fetch_only_the_ten_newest_runs():
+    request, ha, _ = _request()
+    ha.send_ws_command = _debug_commands({f"run-{i}": _debug_run(i) for i in range(12)})
+    async with _client(request) as client:
+        response = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+
+    assert response.status_code == 200
+    seconds = [datetime.fromisoformat(run["started_at"]).second for run in response.json()["runs"]]
+    assert seconds == list(range(11, 1, -1))
+    assert ha.send_ws_command.await_count == 11
+
+
+async def test_pipeline_timings_distinguish_empty_partial_and_failed_history():
+    request, ha, _ = _request()
+    async with _client(request) as client:
+        ha.send_ws_command = _debug_commands({})
+        empty = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+        assert empty.status_code == 200
+        assert empty.json() == {"runs": [], "partial": False}
+
+        ha.send_ws_command = _debug_commands({"ok": _debug_run(0), "expired": None})
+        partial = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+        assert partial.status_code == 200
+        assert partial.json()["partial"] is True
+        assert [r["device_id"] for r in partial.json()["runs"]] == ["dev1"]
+
+        ha.send_ws_command = _debug_commands({"expired": None})
+        failed = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+        assert failed.status_code == 503
+
+
+@pytest.mark.parametrize("params", [{}, {"pipeline_id": ""}, {"pipeline_id": "a" * 129}])
+async def test_pipeline_timings_reject_invalid_pipeline_id_before_ha_call(params):
+    request, ha, _ = _request()
+    ha.send_ws_command = AsyncMock()
+    async with _client(request) as client:
+        assert (await client.get(TIMINGS, params=params)).status_code == 422
+    ha.send_ws_command.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [PIPELINES, TIMINGS])
+@pytest.mark.parametrize("failure", ["missing client", "unsupported", "timeout"])
+async def test_pipeline_diagnostics_unavailable(path, failure, monkeypatch):
+    request, ha, _ = _request()
+    ha.send_ws_command = AsyncMock(return_value=None)
+    if failure == "missing client":
+        request.app.state.ha_client = None
+    elif failure == "timeout":
+        monkeypatch.setattr(_satellites, "_PIPELINE_TIMEOUT_S", 0.05)
+
+        async def stalled(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        ha.send_ws_command.side_effect = stalled
+
+    async with _client(request) as client, asyncio.timeout(2):
+        response = await client.get(path, params={"pipeline_id": PIPELINE})
+    assert response.status_code == 503
+
+
+async def test_pipeline_timings_fail_closed_without_visible_registry():
+    request, ha, _ = _request(registry_loaded=False)
+    ha.get_entity_registry.side_effect = RuntimeError("registry unavailable")
+    ha.send_ws_command = _debug_commands({"ok": _debug_run(0)})
+    async with _client(request) as client:
+        response = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
+    assert response.status_code == 503
+    assert "private-" not in response.text
 
 
 async def test_registry_failure_and_missing_index_return_empty_overview():

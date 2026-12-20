@@ -624,13 +624,14 @@ class HAWebSocketClient:
             result_data = await asyncio.wait_for(future, timeout=10.0)
             self._logger.debug("send_command: received result for id=%d success=%s", msg_id, result_data.get("success"))
         except TimeoutError:
-            self._pending_responses.pop(msg_id, None)
             self._logger.debug("WebSocket command %s (id=%d) timed out", msg_type, msg_id)
             return None
         except Exception:
-            self._pending_responses.pop(msg_id, None)
             self._logger.debug("WebSocket command %s (id=%d) failed", msg_type, msg_id, exc_info=True)
             return None
+        finally:
+            # The caller may cancel a batch before the per-command timeout.
+            self._pending_responses.pop(msg_id, None)
         if result_data.get("success"):
             return result_data.get("result")
         self._logger.debug(

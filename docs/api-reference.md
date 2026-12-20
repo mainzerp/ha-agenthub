@@ -1052,6 +1052,8 @@ Auth: admin session.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/admin/satellites` | Overview of Assist satellites for the Satellites page. Returns `{"registry_loaded", "satellites": [...], "unlinked_music_assistant_players": [...], "media_players": [...], "orphaned_profiles": [...]}`. `registry_loaded` is `false` until the HA entity registry has loaded once. One `satellites` entry per HA device that owns a visible `assist_satellite` entity, sorted by name: `device_id`, `name` (device name, else the ID), `area_id` (the satellite entity's area, else the device's), `area_name`, nullable `available` (`true` when any satellite entity is available, `false` when all are unavailable), `assist_satellites` (`entity_id`, `name`, `state`, nullable `available`, `supports_announce`, `supports_start_conversation`, `visible_to` with `timer-agent`), `players` (`entity_id`, `name`, `platform`, `state`, nullable `available`, `relation`, `source_entity_id`, `visible_to` with `media-agent` and `music-agent`), `assistant_volume` (ESPHome Assistant Volume numbers on the device: `entity_id`, `name`, `visible_to`) and `activity` (`last_at` as ISO 8601 UTC, `last_duration_ms`, `turns`, `window_days` = 7 and `agenthub` from `trace_summary`, or `null` when the query fails). `relation` is `device` (on the satellite's device), `linked` (the profile's `linked_player`, an indexed player not hidden in HA; `source_entity_id` names the device's own player when it has exactly one; never replaces `device`), `music_assistant` (a Music Assistant player linked to a player of the device, named in `source_entity_id`) or `room` (another indexed player in the satellite's area). Players are sorted by relation in that order. Each satellite also carries `profile` (`{"preferred_player": entity_id or null, "linked_player": entity_id or null}`, always present); a player named as `linked_player` is left out of `unlinked_music_assistant_players`. `media_players` lists every indexed `media_player` as a choice for the preferred player: `entity_id`, `name`, `area_name` (the entity's area, else its device's), `platform`, nullable `available`, `visible_to` with `media-agent` and `music-agent`; sorted by area (none last), then name. `orphaned_profiles` lists stored profiles whose device is no longer a satellite (`device_id`, `profile`); it is empty unless the registry was loaded and read on this request. `unlinked_music_assistant_players` lists visible Music Assistant players that are neither linked to an HA player nor on a satellite device: `entity_id`, `name`, `player_id` (registry unique ID), `reason`, `candidates`, `device_id`, `area_id`, `area_name`, `manufacturer`, `model`. `reason` is `source_hidden`, `source_not_registered`, `mac_ambiguous` (`candidates` lists the ESPHome players sharing the MAC), `mac_without_esphome_player` or `unrecognized_player_id`. `null` means unknown; HA, index and database failures degrade fields instead of failing the request. |
+| GET | `/api/admin/satellites/pipelines` | List Assist pipelines on demand. Returns `pipelines` with `id` and `name`, and nullable `preferred_pipeline` (ID). |
+| GET | `/api/admin/satellites/pipeline-timings?pipeline_id=…` | Read recent Assist stages for one pipeline. Required `pipeline_id` is 1–128 characters. Returns `runs` and `partial` as described below. |
 | PUT | `/api/admin/satellites/{device_id}/profile` | Replace one satellite's whole profile; a missing key means null. Body `{"preferred_player": "media_player.x" or null, "linked_player": "media_player.y" or null}`; unknown keys, a `device_id` outside `[A-Za-z0-9_-]{1,64}` or an ID that is not `media_player.<object_id>` return 422. A body that clears every field skips all further checks, so profiles of removed devices can be deleted. Otherwise, once the registry is loaded, a device without a visible `assist_satellite` entity returns 404; a player missing from the entity index or a `linked_player` on the same device returns 400; an unavailable entity index returns 503. A profile with every field unset deletes the stored row. Returns `{"device_id", "profile"}`. |
 
 `activity.agenthub` contains `samples`, `p50_ms` and `p95_ms` for the originating device ID.
@@ -1060,6 +1062,19 @@ synthesis and playback are outside this interval. Both percentiles use nearest r
 finite, nonnegative durations, including zero. With no samples both percentiles are `null`.
 `turns` includes requests without a duration. `last_duration_ms` stays `null` if the latest
 request has no valid duration, even when earlier requests have one.
+
+The timing endpoint inspects up to ten recent Home Assistant debug runs, with at most
+three detail reads in flight per request. Each completed, error-free run with a measured
+stage and visible satellite origin returns only `device_id`, UTC `started_at` and nullable
+`stt_ms`, `intent_ms`, `tts_ms`, newest first. A supplied satellite entity must be visible.
+Without one, the intent device ID must belong to a visible satellite. Conflicting identities
+are skipped. Durations use each stage's start and end events. The HA intent interval includes
+HA overhead. A TTS result can be a stream URL and does not confirm playback.
+
+`partial` is true if some detail reads failed. An empty history or no matching runs yields
+an empty list. Both diagnostic endpoints return 503 on an unavailable HA connection or
+an eight-second timeout. The timing endpoint also returns 503 for unavailable registry or
+debug history, including denied HA admin access or failure of all requested detail reads.
 
 Auth: admin session.
 
