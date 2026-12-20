@@ -412,6 +412,11 @@ token takes longer than `filler.threshold_ms`, the filler agent
 generates one short interim sentence, emitted as a `filler_push` frame
 on the SSE/WS streams.
 
+- Content (`prompts/filler.txt`): a neutral wait phrase of a few words. It
+  must not repeat, quote or paraphrase the request, name its subject,
+  device or action, promise an outcome or read as a command: it is spoken
+  before the result is known, directly in front of the answer.
+
 - Timing: with `filler.speculative_start` (default `true`) streaming
   turns start the filler generation in the prelude, after the
   action-cache check and language detection, in parallel with

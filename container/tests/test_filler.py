@@ -526,6 +526,25 @@ class TestFillerSafePromptRendering:
         assert "English" in system_prompt
 
 
+class TestFillerPromptContract:
+    """The filler is spoken before the answer, so it must not echo the request or promise a result."""
+
+    @patch("app.agents.filler.SettingsRepository")
+    @patch("app.llm.client.complete", new_callable=AsyncMock, return_value="One moment.")
+    async def test_prompt_forbids_echo_subject_and_promises(self, mock_complete, mock_settings):
+        mock_settings.get_value = AsyncMock(return_value="")
+        task = DispatchTask(description="generate_filler:\nstop the playback", context=TaskContext(language="de"))
+        await FillerAgent().handle_task(task)
+
+        system_prompt = mock_complete.call_args[0][1][0]["content"]
+        assert "Do NOT repeat, quote or paraphrase the user's request" in system_prompt
+        assert "Do NOT name the subject, artist, title, device, room or action" in system_prompt
+        assert "Do NOT announce, promise or describe an outcome" in system_prompt
+        assert "Do NOT phrase it as a command or instruction" in system_prompt
+        assert "Acknowledge what the user asked about" not in system_prompt
+        assert "German" in system_prompt
+
+
 # ---------------------------------------------------------------------------
 # Language detection
 # ---------------------------------------------------------------------------

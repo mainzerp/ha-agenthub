@@ -97,9 +97,16 @@ Live pipeline in board format — headings are columns, cards are
   listening device. Its Music Assistant player carries a Music Assistant
   universal player ID (`up…`), so it is never linked to that player and
   only counts by room (Kitchen area set by the owner). The profile field
-  `linked_player` now links it manually. Verify: link each Show's Music
+  `linked_player` now links it manually (`65a64c3`, image
+  `test-satellite-profiles`, set live for all three Shows). Verify: link each Show's Music
   Assistant player, play music, then say "lauter" without a destination (no
-  question about which player). Next, review transfers and group changes.
+  question about which player). Voice test 2026-12-20 (Kitchen Show):
+  "spielt Taylor Swift" played on the preferred player, "lauter" and "stopp"
+  worked without a question; "spiel Musik" asked for an artist; a named room
+  is still untested. The filler echoed the request; its prompt now forbids
+  that (image `test-filler-prompt`). Verify: with `filler.threshold_ms` 0,
+  the spoken filler names no request content and promises nothing. Next,
+  review transfers and group changes.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

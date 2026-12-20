@@ -4,6 +4,19 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — The filler is a neutral wait phrase, not an echo of the request
+
+Live voice tests with `filler.threshold_ms` at 0 put a filler in front of
+every music answer, and the old prompt rule "acknowledge what the user asked
+about" made it restate the request ("Stopp die Wiedergabe." before "Die
+Wiedergabe ist gestoppt.") or promise an outcome the agent then did not
+deliver. The prompt now forbids repeating or paraphrasing the request,
+naming its subject, device or action, promising a result and command
+phrasing. Fixed in the prompt only, not with a post-filter on the text: a
+filter would need language-specific word lists, while the owner keeps the
+threshold at 0 and wants the filler on every slow-agent turn. No extra LLM
+call, no cache change.
+
 ## 2026-12-20 — Link a satellite's Music Assistant player manually in its profile
 
 Live data showed every Echo Show's Music Assistant player on its own HA
