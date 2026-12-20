@@ -253,6 +253,12 @@ Settings of devices that are no longer satellites in Home Assistant appear under
 
 Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason, except players chosen as a satellite's **Linked player**. An unlinked player is not treated as a satellite's own player; voice requests can still reach it by name or room.
 
+### Identify the current music
+
+Ask “What's playing?” for the title and artist, “Who sings this?” for the artist, or “What's the song called?” for the title. The assistant checks the player again each time. It can identify a paused track and tells you when information is missing.
+
+Name the room to check a particular player, for example “What's playing in the kitchen?” Without a location, the assistant prefers active playback near the satellite. If it cannot tell which session you mean, it asks for the room.
+
 ### Move music to another room
 
 With music playing in the kitchen, say “Move the music to the living room.” If several players are playing, name both rooms, for example “Move the music from the kitchen to the living room.” Both players must be visible to the music agent and belong to Music Assistant. Use an idle destination. The transfer replaces its queue, including any paused music, but leaves an actively playing destination alone.

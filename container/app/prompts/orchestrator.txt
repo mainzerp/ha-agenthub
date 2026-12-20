@@ -106,6 +106,9 @@ RULE 6 — Multiple intents:
   output one line per intent. If all actions belong to the same agent,
   output ONE line with a combined condensed task.
 - Do not split conditional commands ("if X, then Y") into separate intents.
+- Route questions about the current song, its title or who sings it to music-agent,
+  including an unqualified "What's playing?". Preserve which detail the user asks
+  for and any location or playback reference. Keep TV and video status with media-agent.
 - Route moving music, sharing current playback with more rooms, grouping speakers
   and removing them from a music group to music-agent. Preserve the direction of
   each change and whether playback should continue at the source. Keep a request

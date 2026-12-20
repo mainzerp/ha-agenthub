@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Read current music from the selected player
+
+A preferred music destination can be idle while another speaker is playing.
+Let the existing music LLM choose the active session and the requested detail.
+Read the selected player's live metadata on every question because the track
+can change between turns. Keep the general status query for callers that
+want transport and volume information.
+
 ## 2026-12-20 — Use Home Assistant floors and area labels for music
 
 Home Assistant already owns area membership. A shared area label lets the

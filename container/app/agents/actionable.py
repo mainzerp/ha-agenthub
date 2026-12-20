@@ -669,13 +669,8 @@ class ActionableAgent(BaseAgent):
             if agent_id == "music-agent":
                 # Floor and room group names need not occur in any player's name or area tokens.
                 keep.update(area_labels)
-                # A transfer may name only the destination. Keep every possible playing source
-                # so the model can distinguish a unique source from several active queues.
-                keep.update(
-                    entry.entity_id
-                    for entry, _ in scored
-                    if entry.state == "playing" and self._is_music_assistant_player(entry.entity_id)
-                )
+                # An unscoped track question can also refer to a native player.
+                keep.update(entry.entity_id for entry, _ in scored if entry.state == "playing")
                 # A named or playing group may include idle followers outside the recall limit.
                 selected = keep.union(entry.entity_id for entry, _ in recalled)
                 for entry, _ in scored:
@@ -721,6 +716,21 @@ class ActionableAgent(BaseAgent):
     def _is_music_assistant_player(self, entity_id: str) -> bool:
         platform = getattr(self._ha_client, "cached_entity_platform", None)
         return callable(platform) and platform(entity_id) == "music_assistant"
+
+    def _music_mirror_labels(self, recalled: list[tuple[Any, RecallScore]], local: frozenset[str]) -> dict[str, str]:
+        """Describe active mirrors outside the satellite's own links using only visible registry facts."""
+        sources = getattr(self._ha_client, "cached_media_player_sources", None)
+        if not callable(sources):
+            return {}
+        playing = {entry.entity_id for entry, _ in recalled if entry.state == "playing"}
+        labels = {}
+        for eid in playing.difference(local):
+            if not self._is_music_assistant_player(eid):
+                continue
+            linked = sources(eid)
+            if isinstance(linked, tuple) and len(linked) == 1 and linked[0] in playing:
+                labels[eid] = f"mirror of {linked[0]}"
+        return labels
 
     def _music_group_labels(self, recalled: list[tuple[Any, RecallScore]]) -> dict[str, str]:
         """Describe a group only when all its members are visible Music Assistant candidates."""
@@ -826,6 +836,8 @@ class ActionableAgent(BaseAgent):
         candidate_lines = []
         music = self.agent_card.agent_id == "music-agent"
         group_labels = self._music_group_labels(recalled) if music else {}
+        local = playback.local_candidates if playback else frozenset()
+        mirror_labels = self._music_mirror_labels(recalled, local) if music else {}
         for idx, (entry, _hits) in enumerate(recalled, start=1):
             entity_id = getattr(entry, "entity_id", "") or ""
             friendly_name = sanitize_untrusted_text(
@@ -835,12 +847,16 @@ class ActionableAgent(BaseAgent):
             label = playback.labels.get(entity_id) if playback else None
             if music and not playback and self._is_music_assistant_player(entity_id):
                 label = "Music Assistant"
+            if entity_id in mirror_labels:
+                label = f"{label}, {mirror_labels[entity_id]}"
             if entity_id in group_labels:
                 label = f"{label}, {group_labels[entity_id]}"
             suffix = f" [{label}]" if label else ""
-            if music and _entry_area(entry) and self._is_music_assistant_player(entity_id):
+            if music and _entry_area(entry) and entity_id.startswith("media_player."):
                 area = getattr(entry, "area_name", None) or _entry_area(entry)
                 location = f"area: {sanitize_untrusted_text(area, UNTRUSTED_NAME_MAX_CHARS)}"
+                if not playback and task.context and task.context.area_id == _entry_area(entry):
+                    location += ", in this room"
                 if entity_id in area_labels:
                     location += f", {area_labels[entity_id]}"
                 suffix += f" [{location}]"
@@ -2095,7 +2111,7 @@ class PresenceAgent(_ConfigurableDomainAgent):
         "on/off, play/pause/stop, volume, mute, input/source selection. "
         "Shows a camera's live picture on a TV or screen and plays a media URL or media item "
         "on a compatible player. "
-        "Reports playback status. Not for music library/Music Assistant -- use music-agent."
+        "Reports TV and video playback status. Use music-agent for current songs, artists and Music Assistant."
     ),
     skills=[
         "tv_control",
@@ -2130,7 +2146,7 @@ class MediaAgent(_ConfigurableDomainAgent):
         "shuffle, repeat, library search, queue management, playlist/artist/album "
         "selection, moving current music playback to another room or speaker, "
         "sharing playback across rooms, grouping and ungrouping speakers. "
-        "Reports current track info and lists music players."
+        "Identifies the currently playing track, title and artist on speakers and lists music players."
     ),
     skills=[
         "music_playback",
@@ -2141,6 +2157,7 @@ class MediaAgent(_ConfigurableDomainAgent):
         "shuffle",
         "repeat",
         "music_status",
+        "current_track_and_artist",
         "playback_query",
     ],
     prompt_name="music",

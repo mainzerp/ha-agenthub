@@ -549,6 +549,13 @@ request has priority over this history (`app/agents/turn_scope.py`):
   question. `prompts/satellite_playback.txt` describes explicit destinations,
   active playback, local music and voice volume. The orchestrator preserves
   pronouns and omitted targets. No additional model call chooses the player.
+- For current music questions the existing music LLM selects an exact player
+  and `query_music_state` with `parameters.detail` set to `track` (title and
+  artist), `title` or `artist`. It treats a group or a linked pair as one
+  session and prefers local playback over the default destination for new
+  music. The executor checks the candidate and visibility before one fresh
+  state read. Only playing or paused tracks supply metadata. No action or
+  track data is cached for replay. Omitting `detail` keeps full player status.
 - For `transfer_queue`, `music-agent` retains visible playing Music Assistant
   players in recall, including sources outside the requesting room. The same
   LLM selects `parameters.source_player` and the destination `entity_id`.

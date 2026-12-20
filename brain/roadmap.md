@@ -119,8 +119,12 @@ Live pipeline in board format — headings are columns, cards are
   put two idle Shows on one floor and label two areas across floors. Ask for
   new music on the floor, then test the label separately. Verify membership,
   playback and that the third Show stays out of each requested set. Also try
-  extending existing playback to a floor. Next, review title and artist
-  queries (MUS-09).
+  extending existing playback to a floor.
+  MUS-09 reads the current title and artist. On a Show, ask what is playing,
+  skip a track and ask who sings it. Verify the new artist, no unrelated
+  player settings and no playback changes. Repeat with a named remote room,
+  two independent sessions and a paused player. Hardware checks pending.
+  Next, check the native Show music view during playback (MUS-10).
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

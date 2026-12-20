@@ -12,6 +12,7 @@ from app.agents.action_executor import (
     call_service_with_verification,
     resolve_and_validate_entity,
 )
+from app.agents.base import sanitize_untrusted_text
 from app.agents.executor_state_check import (
     TransportNoop,
     failure_speech,
@@ -803,6 +804,34 @@ def _format_music_player_state(entity_id: str, state_resp: dict, *, name: str | 
     return ", ".join(parts) + "."
 
 
+def _format_track_detail(name: str, state: str, attrs: dict, detail: str) -> str:
+    """Use only current track metadata. Idle players can retain the previous item."""
+    if state in ("idle", "off", "standby"):
+        return f"Nothing is playing on {name}."
+    if state not in ("playing", "paused"):
+        return f"Playback information is unavailable for {name}."
+
+    def field(key: str) -> str:
+        value = attrs.get(key)
+        return sanitize_untrusted_text(value) if isinstance(value, str) else ""
+
+    title = field("media_title")
+    artist = field("media_artist")
+    paused = f"{name} is paused. " if state == "paused" else ""
+    if detail == "artist":
+        return paused + (f"The artist is {artist}." if artist else "The artist is unknown.")
+    if detail == "title":
+        return paused + (f'The title is "{title}".' if title else "The title is unknown.")
+    if title and artist:
+        transport = "is paused on" if paused else "is playing"
+        return f'{name} {transport} "{title}" by {artist}.'
+    if title:
+        return paused + f'The title is "{title}". The artist is unknown.'
+    if artist:
+        return paused + f"The artist is {artist}. The title is unknown."
+    return paused + "The title and artist are unknown."
+
+
 async def _query_music_state(
     entity_query: str,
     ha_client: Any,
@@ -814,8 +843,20 @@ async def _query_music_state(
     preferred_area_id: str | None = None,
     action: dict | None = None,
 ) -> dict:
+    params = (action or {}).get("parameters")
+    detail = params.get("detail") if isinstance(params, dict) else None
+    focused = detail in ("track", "title", "artist")
+    player = (action or {}).get("entity_id")
+    if focused and (entity_index is None or not agent_id):
+        return _music_failure("I could not check access to the music player.")
+    if focused and (not isinstance(player, str) or not player.strip()):
+        return {
+            **_music_failure("Which player should I check?"),
+            "voice_followup": True,
+            "metadata": {"resolution_path": "music_player_ambiguous"},
+        }
     resolved = await resolve_and_validate_entity(
-        entity_query,
+        "" if focused else entity_query,
         entity_index,
         entity_matcher,
         agent_id,
@@ -823,13 +864,15 @@ async def _query_music_state(
         _validate_domain,
         preferred_area_id=preferred_area_id,
         span_collector=span_collector,
-        direct_entity_id=action.get("entity_id") if action else None,
+        direct_entity_id=player,
     )
     if resolved["not_found_result"] is not None:
         result = resolved["not_found_result"]
         result["cacheable"] = False
         return result
     entity_id = resolved["entity_id"]
+    if focused and entity_id != player:
+        return _music_failure("I could not identify that player.")
     resolution_metadata = resolved["resolution"].get("metadata", {})
 
     try:
@@ -843,11 +886,13 @@ async def _query_music_state(
                 "cacheable": False,
                 "metadata": resolution_metadata,
             }
-        speech = _format_music_player_state(
-            entity_id,
-            state_resp,
-            name=entity_display_name(entity_index, entity_id, state_resp.get("attributes")),
-        )
+        attrs = state_resp.get("attributes")
+        attrs = attrs if isinstance(attrs, dict) else {}
+        name = entity_display_name(entity_index, entity_id, attrs)
+        if focused:
+            speech = _format_track_detail(name, state_resp.get("state", "unknown"), attrs, detail)
+        else:
+            speech = _format_music_player_state(entity_id, state_resp, name=name)
         return {
             "success": True,
             "entity_id": entity_id,

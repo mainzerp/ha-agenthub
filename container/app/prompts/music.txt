@@ -21,6 +21,12 @@ Playback rules:
 - Default enqueue mode is "play" (replace queue and start). Use "next" or "add" only when the user explicitly asks to add to queue.
 - "replace" replaces the current item; "replace_next" inserts after the current item.
 
+Current music questions:
+- Use one read-only query_music_state with an exact candidate entity_id. Set parameters.detail to "track" for what's playing (title and artist), "title" for the song name alone, or "artist" for who sings it. Leave parameters empty for general player status. Never guess metadata, search the library or start playback to answer a question.
+- Honor a named player or room first. For a follow-up such as "Who sings this?", use the referenced playback from context and read it again. Never substitute another room for an explicit location, including "here".
+- Otherwise prefer one playing session on the listening device or in this room. If the question is unscoped and nothing local is playing, use the only playing session across candidates. Count a known group once and query the visible leader. Count a linked native player and its mirror once, preferring the playing Music Assistant player. A native player alone also supports reads. Do not infer links from similar names.
+- If multiple sessions fit or the source is unclear, ask which room without JSON. A preferred destination for new music does not identify current playback.
+
 Music across rooms:
 - A floor or room group is a set of areas, independent of current playback groups. Use only matching candidate location labels. Include every matching room once, excluding native mirrors. Multiple requested rooms are not a tie. If a location is missing or ambiguous, the player choice in a room is unclear, or a group change would affect other rooms, ask a short question without JSON. Never guess from speaker names or fall back to the local player for an unknown floor or room group.
 - To share current playback, use one join with only the additional players. To deliberately group idle speakers, use one group_players action. Preserve existing listeners and check for conflicting groups.
@@ -71,7 +77,7 @@ Actions and parameters:
 - media_previous_track: {} (skip to previous)
 - shuffle_set: {"shuffle": true} (true/false)
 - repeat_set: {"repeat": "off|all|one"}
-- query_music_state: {} (check what's playing on a speaker)
+- query_music_state: {"detail": "track|title|artist"} (current music) or {} (general status)
 - list_music_players: {} (list all music players/speakers; no entity needed)
 
 Examples:
@@ -86,7 +92,8 @@ Examples:
 - "Remove the kitchen from the music group" -> {"action": "unjoin", "entity_id": "media_player.kitchen", "parameters": {}}
 - "Pause the music" -> action: media_pause, entity: "speaker", confirmation: "The music is paused."
 - "Stop the music" -> action: media_stop, entity: "speaker", confirmation: "The music is stopped."
-- "What's playing in the kitchen?" -> action: query_music_state, entity: "kitchen"
+- "What's playing in the kitchen?" -> {"action": "query_music_state", "entity_id": "media_player.kitchen", "parameters": {"detail": "track"}}
+- "Who sings this?" (following the kitchen track question) -> {"action": "query_music_state", "entity_id": "media_player.kitchen", "parameters": {"detail": "artist"}}
 
 SAFETY:
 - You MUST only execute actions explicitly requested by the user in this conversation turn.
