@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import sys
 from datetime import date, timedelta
 from typing import Any
 
@@ -408,7 +409,9 @@ class TraceSummaryRepository:
         only devices with at least one turn in the window appear in the result.
         Each value holds ``last_at`` (raw stored ``created_at``, UTC),
         ``last_duration_ms`` (``total_duration_ms`` of that newest turn, or
-        None) and ``turns`` (turn count in the window).
+        None), ``turns`` (turn count in the window) and ``agenthub``
+        (sample count and nearest-rank percentiles of valid trace durations).
+        Missing durations still count as turns, including the newest one.
         """
         wanted = sorted({d for d in device_ids if isinstance(d, str) and d})
         result: dict[str, dict[str, Any]] = {}
@@ -418,14 +421,26 @@ class TraceSummaryRepository:
                 chunk = wanted[start : start + _ACTIVITY_DEVICE_CHUNK]
                 marks = ",".join("?" * len(chunk))
                 cursor = await db.execute(
-                    "SELECT device_id, created_at, total_duration_ms, turns FROM ("
-                    "SELECT device_id, created_at, total_duration_ms, "
-                    "ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at DESC, id DESC) AS rn, "
-                    "COUNT(*) OVER (PARTITION BY device_id) AS turns "
-                    "FROM trace_summary "
-                    f"WHERE created_at >= datetime('now', ?) AND device_id IN ({marks})"
-                    ") WHERE rn = 1",
-                    (window, *chunk),
+                    f"""
+                    WITH recent AS (
+                        SELECT device_id, created_at, id,
+                               CASE WHEN total_duration_ms BETWEEN 0 AND ? THEN total_duration_ms END AS ms
+                        FROM trace_summary
+                        WHERE created_at >= datetime('now', ?) AND device_id IN ({marks})
+                    ), ranked AS (
+                        SELECT device_id, created_at, ms,
+                               ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at DESC, id DESC) AS recency,
+                               ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY ms NULLS LAST) AS position,
+                               COUNT(ms) OVER (PARTITION BY device_id) AS samples
+                        FROM recent
+                    )
+                    SELECT device_id, MAX(created_at), MAX(CASE WHEN recency = 1 THEN ms END), COUNT(*), samples,
+                           MAX(CASE WHEN position = (50 * samples + 99) / 100 THEN ms END),
+                           MAX(CASE WHEN position = (95 * samples + 99) / 100 THEN ms END)
+                    FROM ranked
+                    GROUP BY device_id, samples
+                    """,
+                    (sys.float_info.max, window, *chunk),
                 )
                 for row in await cursor.fetchall():
                     duration = row[2]
@@ -433,5 +448,6 @@ class TraceSummaryRepository:
                         "last_at": row[1],
                         "last_duration_ms": float(duration) if isinstance(duration, (int, float)) else None,
                         "turns": int(row[3]),
+                        "agenthub": {"samples": row[4], "p50_ms": row[5], "p95_ms": row[6]},
                     }
         return result

@@ -815,10 +815,34 @@ class TestTraceSummaryRepository:
         assert result["dev1"]["turns"] == 2
         assert result["dev1"]["last_duration_ms"] is None
         assert result["dev1"]["last_at"] > result["dev2"]["last_at"]
-        assert result["dev2"] == {"last_at": result["dev2"]["last_at"], "last_duration_ms": 50.0, "turns": 1}
+        assert result["dev1"]["agenthub"] == {"samples": 1, "p50_ms": 200.0, "p95_ms": 200.0}
+        assert result["dev2"] == {
+            "last_at": result["dev2"]["last_at"],
+            "last_duration_ms": 50.0,
+            "turns": 1,
+            "agenthub": {"samples": 1, "p50_ms": 50.0, "p95_ms": 50.0},
+        }
         wide = await TraceSummaryRepository.activity_by_device(["dev1"], days=60)
         assert wide["dev1"]["turns"] == 3
+        assert wide["dev1"]["agenthub"] == {"samples": 2, "p50_ms": 100.0, "p95_ms": 200.0}
         assert await TraceSummaryRepository.activity_by_device([], days=7) == {}
+
+    async def test_activity_by_device_uses_nearest_ranks_for_finite_nonnegative_durations(self, db_repository):
+        # The 10th and 19th of 20 sorted values exclude the one slow outlier.
+        valid = [90000.0, *(n + 0.25 for n in range(18, 0, -1)), 0.0]
+        invalid = [None, -1.0, "unknown", float("inf"), float("-inf")]
+        for device, durations in (("mixed", valid + invalid), ("untimed", invalid)):
+            for i, duration in enumerate(durations):
+                await TraceSummaryRepository.create(
+                    {"trace_id": f"{device}-{i}", "device_id": device, "total_duration_ms": duration}
+                )
+
+        result = await TraceSummaryRepository.activity_by_device(["mixed", "untimed"])
+
+        assert result["mixed"]["turns"] == 25
+        assert result["mixed"]["agenthub"] == {"samples": 20, "p50_ms": 9.25, "p95_ms": 18.25}
+        assert result["untimed"]["turns"] == 5
+        assert result["untimed"]["agenthub"] == {"samples": 0, "p50_ms": None, "p95_ms": None}
 
     async def test_list_labels(self, db_repository):
         await TraceSummaryRepository.create(

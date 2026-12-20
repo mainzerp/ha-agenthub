@@ -392,6 +392,11 @@ class TestDashboardTemplateRendering:
         assert "No media player is linked to this device or room." in html
         assert "entity registry is not loaded yet" in html
         assert "Activity unavailable" in html
+        assert 'x-if="sat.activity && sat.activity.agenthub"' in html
+        assert 'x-text="agentHubTimingLine(sat.activity)"' in html
+        assert "AgentHub processing time" in html
+        assert "Excludes speech recognition, speech synthesis and playback." in html
+        assert html.count("window.dashboardApi.json('/api/admin/satellites')") == 1
         assert "x-html" not in html
         assert "fetch(" not in html
 
@@ -977,6 +982,25 @@ def _run_dashboard_asset(asset: str, setup: str, assertions: str) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_satellite_processing_time_handles_missing_partial_and_zero_samples():
+    _run_dashboard_script(
+        "satellites.html",
+        r"""
+        const assert = require('node:assert/strict');
+        const page = satellitesPage();
+        const timing = agenthub => page.agentHubTimingLine({ agenthub, turns: 100 });
+        assert.equal(page.agentHubTimingLine(null), '');
+        assert.equal(page.agentHubTimingLine({ turns: 10 }), '');
+        assert.equal(timing(null), '');
+        assert.equal(timing({ samples: 0, p50_ms: null, p95_ms: null }), '0 timing samples');
+        assert.equal(timing({ samples: 1, p50_ms: 0, p95_ms: null }), 'Typical (P50) 0 ms · P95 — · 1 sample');
+        assert.equal(timing({ samples: 7, p95_ms: 0 }), 'Typical (P50) — · P95 0 ms · 7 samples');
+        assert.equal(timing({ samples: 9, p50_ms: 487.6, p95_ms: 1329 }),
+                     'Typical (P50) 488 ms · P95 1.33 s · 9 samples');
+        """,
+    )
 
 
 def test_dashboard_toast_dispatches_event_and_chart_color_token():

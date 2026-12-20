@@ -10,6 +10,7 @@ from fastapi import FastAPI
 
 from app.api.routes.admin import _satellites
 from app.db.repositories.satellite_profile import SatelliteProfileRepository
+from app.db.repositories.trace import TraceSummaryRepository
 from app.ha_client.devices import DeviceDirectory, DeviceOrigin
 from app.ha_client.websocket import parse_entity_registry_rows
 from app.models.satellite_profile import SatelliteProfile
@@ -108,7 +109,14 @@ def visible(monkeypatch):
 def activity(monkeypatch):
     repo = Mock()
     repo.activity_by_device = AsyncMock(
-        return_value={"dev1": {"last_at": "2026-12-19 10:15:00", "last_duration_ms": 1830, "turns": 42}}
+        return_value={
+            "dev1": {
+                "last_at": "2026-12-19 10:15:00",
+                "last_duration_ms": 1830,
+                "turns": 42,
+                "agenthub": {"samples": 40, "p50_ms": 820.25, "p95_ms": 1990.5},
+            }
+        }
     )
     monkeypatch.setattr(_satellites, "TraceSummaryRepository", repo)
     return repo
@@ -222,6 +230,7 @@ async def test_full_device_lists_players_by_relation_and_volume(activity):
         "last_duration_ms": 1830.0,
         "turns": 42,
         "window_days": 7,
+        "agenthub": {"samples": 40, "p50_ms": 820.25, "p95_ms": 1990.5},
     }
     ha.get_entity_registry.assert_awaited_once_with()
     ha.get_states.assert_awaited_once_with()
@@ -326,12 +335,38 @@ async def test_activity_absent_and_failing(activity):
     activity.activity_by_device.return_value = {}
     request, _, _ = _request()
     device = (await _satellites.get_satellites_overview(request))["satellites"][0]
-    assert device["activity"] == {"last_at": None, "last_duration_ms": None, "turns": 0, "window_days": 7}
+    assert device["activity"] == {
+        "last_at": None,
+        "last_duration_ms": None,
+        "turns": 0,
+        "window_days": 7,
+        "agenthub": {"samples": 0, "p50_ms": None, "p95_ms": None},
+    }
 
     activity.activity_by_device.side_effect = RuntimeError("db locked")
     request, _, _ = _request()
     result = await _satellites.get_satellites_overview(request)
     assert result["satellites"][0]["activity"] is None
+
+
+async def test_activity_exposes_duration_after_trace_flush(db_repository, monkeypatch):
+    monkeypatch.setattr(_satellites, "TraceSummaryRepository", TraceSummaryRepository)
+    await TraceSummaryRepository.create({"trace_id": "pending", "device_id": "dev1", "total_duration_ms": None})
+    request, _, _ = _request()
+    async with _client(request) as client:
+        pending = await client.get("/api/admin/satellites")
+        await TraceSummaryRepository.update_duration("pending", 0.0)
+        completed = await client.get("/api/admin/satellites")
+
+    assert pending.status_code == completed.status_code == 200
+    before = pending.json()["satellites"][0]["activity"]
+    after = completed.json()["satellites"][0]["activity"]
+    assert before["turns"] == after["turns"] == 1
+    assert before["last_at"] == after["last_at"]
+    assert before["last_duration_ms"] is None
+    assert before["agenthub"] == {"samples": 0, "p50_ms": None, "p95_ms": None}
+    assert after["last_duration_ms"] == 0.0
+    assert after["agenthub"] == {"samples": 1, "p50_ms": 0.0, "p95_ms": 0.0}
 
 
 async def test_registry_failure_and_missing_index_return_empty_overview():

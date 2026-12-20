@@ -187,7 +187,7 @@ def _activity_payload(rows: dict[str, dict[str, Any]] | None, device_id: str) ->
         return None
     row = rows.get(device_id)
     if not isinstance(row, dict):
-        return {"last_at": None, "last_duration_ms": None, "turns": 0, "window_days": ACTIVITY_WINDOW_DAYS}
+        row = {}
     duration = row.get("last_duration_ms")
     turns = row.get("turns")
     return {
@@ -195,6 +195,7 @@ def _activity_payload(rows: dict[str, dict[str, Any]] | None, device_id: str) ->
         "last_duration_ms": float(duration) if isinstance(duration, (int, float)) else None,
         "turns": int(turns) if isinstance(turns, int) else 0,
         "window_days": ACTIVITY_WINDOW_DAYS,
+        "agenthub": row.get("agenthub") or {"samples": 0, "p50_ms": None, "p95_ms": None},
     }
 
 

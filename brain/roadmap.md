@@ -6,10 +6,6 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
-- Satellites 2/7 — Voice performance and reliability · priority: P1 · area: voice
-  Measure latency per stage and device, optimise streaming and follow-ups.
-  Next, trace concurrent requests and compare time to speech with and without
-  display support. Verify one response and at most one follow-up per request.
 - Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
   Route each timer to one owner. Check native HA timer support first.
   Verify two named countdowns, pause, extend and stop on the intended Show,
@@ -84,6 +80,13 @@ Live pipeline in board format — headings are columns, cards are
   `preferred_player` and `linked_player`. Next, add fields only with the
   code that reads them.
   [Scope and priorities for all seven packages](satellites.md)
+- Satellites 2/7 — Voice performance and reliability · priority: P1 · area: voice
+  PERF-01 compares seven-day AgentHub trace durations by device. Verify on
+  `/dashboard/satellites` that two Shows have independent sample counts,
+  P50 and P95 after concurrent requests. Hardware untested. Next, check
+  which HA pipeline events can be tied to a turn for PERF-02/03. STT, TTS
+  and audible playback need their own measurements. Check one response
+  and at most one follow-up per request. [Scope](satellites.md)
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,

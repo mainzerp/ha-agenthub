@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Compare processing time by originating satellite
+
+Use existing trace summaries at dashboard read time to avoid adding work to
+voice turns. Group by Home Assistant device ID so renaming a Show or moving
+it to another room preserves its measurements. Report typical and slow
+requests alongside the number of measured turns. A stream frame can carry
+filler text and cannot establish when someone heard the answer. Keep those
+measurements separate in the [satellite overview](../docs/api-reference.md#admin----satellites).
+
 ## 2026-12-20 — Keep the Echo Show music view native
 
 Echo Dot Assist already receives now-playing metadata over Sendspin and

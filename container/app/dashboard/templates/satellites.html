@@ -167,6 +167,13 @@
                     <div class="sat-activity" x-show="sat.activity != null">
                         <div x-text="activityLastLine(sat.activity)"></div>
                         <div class="text-muted" x-text="activityCountLine(sat.activity)"></div>
+                        <template x-if="sat.activity && sat.activity.agenthub">
+                            <div class="mt-sm">
+                                <div class="metric-label">AgentHub processing time</div>
+                                <div x-text="agentHubTimingLine(sat.activity)"></div>
+                                <div class="text-muted text-xs">Excludes speech recognition, speech synthesis and playback.</div>
+                            </div>
+                        </template>
                     </div>
                 </div>
 
@@ -643,6 +650,22 @@ function satellitesPage() {
             var turns = Number(activity.turns) || 0;
             if (turns === 0 && !activity.last_at) return '';
             return turns + (turns === 1 ? ' request' : ' requests') + ' in the last ' + activity.window_days + ' days';
+        },
+
+        agentHubTimingLine(activity) {
+            var timing = activity && activity.agenthub;
+            if (!timing) return '';
+            var samples = timing.samples;
+            if (samples === 0) return '0 timing samples';
+            function duration(ms) {
+                if (!Number.isFinite(ms) || ms < 0) return '—';
+                return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+            }
+            var line = 'Typical (P50) ' + duration(timing.p50_ms) + ' · P95 ' + duration(timing.p95_ms);
+            if (Number.isInteger(samples) && samples > 0) {
+                line += ' · ' + samples + (samples === 1 ? ' sample' : ' samples');
+            }
+            return line;
         },
 
         deviceLabel(u) {
