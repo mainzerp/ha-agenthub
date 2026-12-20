@@ -42,6 +42,10 @@ _BULK_ACTION_DELETION_WARN_THRESHOLD = 3
 _INDEX_DEPENDENT_DELETION_REASONS = frozenset({"visibility_rejected"})
 _MAX_LOGGED_BULK_KEYS = 20
 
+# Group membership can change between requests. The executor must recheck
+# the current players and their visibility even for an identical command.
+_LIVE_GROUP_SERVICES = frozenset({"media_player/join", "media_player/unjoin"})
+
 
 def make_semantic_entry_token(query_entry_id: str, neighbour_entry_id: str) -> str:
     return f"{SEMANTIC_ENTRY_TOKEN_PREFIX}{query_entry_id}:{neighbour_entry_id}"
@@ -589,6 +593,8 @@ class CacheManager:
         service = str(cached_action.service or "")
         if "/" not in service or not cached_action.entity_id or not isinstance(cached_action.service_data, dict):
             return False
+        if service in _LIVE_GROUP_SERVICES:
+            return False
         domain, action = service.split("/", 1)
         if not domain or not action:
             return False
@@ -886,6 +892,8 @@ class CacheManager:
         )
 
     def store_action(self, entry: ActionCacheEntry) -> None:
+        if entry.cached_action.service in _LIVE_GROUP_SERVICES:
+            return
         self._action_cache.store(entry)
 
     async def store_action_async(self, entry: ActionCacheEntry) -> None:

@@ -110,7 +110,12 @@ Live pipeline in board format — headings are columns, cards are
   play a playlist in the kitchen, ask to move it to the idle living room,
   check that the kitchen stops and the destination continues the track and
   queue. With two active sources and no source named, expect a question.
-  Next, review adding a room (MUS-06) and group changes (MUS-04).
+  MUS-06/04 add rooms, create groups and remove followers through native
+  Music Assistant players. Verify on compatible Shows: play in the kitchen,
+  add the living room, add a third room, then keep only the kitchen. Check
+  synchronization, uninterrupted source playback and actual membership after
+  each step. Also try grouping two idle players and an incompatible pair.
+  Hardware checks pending. Next, review floor and room targets (MUS-07).
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 _MUSIC_ACTION_MAP: dict[str, tuple[str, str]] = {
     "play_media": ("music_assistant", "play_media"),
     "transfer_queue": ("music_assistant", "transfer_queue"),
+    "join": ("media_player", "join"),
+    "group_players": ("media_player", "join"),
+    "unjoin": ("media_player", "unjoin"),
     "search": ("music_assistant", "search"),
     "volume_set": ("media_player", "volume_set"),
     "volume_up": ("media_player", "volume_up"),
@@ -65,7 +68,9 @@ _ACTION_PHRASES: dict[str, str] = {
     "repeat_set": "repeat mode updated",
 }
 
-# HA ``MediaPlayerEntityFeature`` bits for the volume actions (any of them).
+_GROUP_VERIFY_SEC = 1.5
+# HA MediaPlayerEntityFeature bits.
+_FEATURE_GROUPING = 524288
 _FEATURE_VOLUME_SET = 4
 _FEATURE_VOLUME_STEP = 1024
 _REQUIRED_FEATURES: dict[str, tuple[int, str]] = {
@@ -278,26 +283,23 @@ def _relative_volume_level(state_resp: Any, delta: float) -> float | None:
     return round(min(1.0, max(0.0, float(current) + delta)), 2)
 
 
-def _transfer_failure(speech: str) -> dict:
+def _music_failure(speech: str) -> dict:
     return {"success": False, "entity_id": None, "new_state": None, "speech": speech, "cacheable": False}
 
 
-async def _transfer_queue(
-    action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
-) -> dict:
-    """Move a live queue between two independently validated Music Assistant players."""
-    params = action.get("parameters")
-    source = params.get("source_player") if isinstance(params, dict) else None
-    target = action.get("entity_id")
-    # HA defaults an omitted source to the first playing player, even outside the agent's candidate set.
-    if not isinstance(source, str) or not isinstance(target, str) or not source or not target or source == target:
-        return _transfer_failure("Which player is playing the music and where should I move it?")
-
+async def _validated_players(
+    players: tuple[str, ...],
+    ha_client: Any,
+    entity_index: Any,
+    entity_matcher: Any,
+    agent_id: str | None,
+    span_collector: Any,
+) -> dict[str, str]:
+    """Require exact visible Music Assistant candidates for every role before any state reads."""
     if entity_index is None or not agent_id:
-        return _transfer_failure("I could not check access to the players.")
-
+        return {}
     names = {}
-    for player in (source, target):
+    for player in players:
         resolved = await resolve_and_validate_entity(
             "",
             entity_index,
@@ -309,27 +311,46 @@ async def _transfer_queue(
             direct_entity_id=player,
         )
         if resolved["entity_id"] != player:
-            return _transfer_failure("I could not identify both players for this transfer.")
+            return {}
         names[player] = resolved["friendly_name"]
 
     if any(ha_client.cached_entity_platform(player) is None for player in names):
         try:
             await ha_client.get_entity_registry()
         except TimeoutError:
-            return _transfer_failure("I could not check the Music Assistant players in time.")
+            return {}
     if any(ha_client.cached_entity_platform(player) != "music_assistant" for player in names):
-        return _transfer_failure("Both players must belong to Music Assistant.")
+        return {}
+    return names
+
+
+async def _transfer_queue(
+    action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
+) -> dict:
+    """Move a live queue between two independently validated Music Assistant players."""
+    params = action.get("parameters")
+    source = params.get("source_player") if isinstance(params, dict) else None
+    target = action.get("entity_id")
+    # HA defaults an omitted source to the first playing player, even outside the agent's candidate set.
+    if not isinstance(source, str) or not isinstance(target, str) or not source or not target or source == target:
+        return _music_failure("Which player is playing the music and where should I move it?")
+
+    names = await _validated_players(
+        (source, target), ha_client, entity_index, entity_matcher, agent_id, span_collector
+    )
+    if not names:
+        return _music_failure("I could not identify both Music Assistant players for this transfer.")
 
     before, destination = await asyncio.gather(
         _read_player_state(ha_client, source), _read_player_state(ha_client, target)
     )
     if not before or before.get("state") != "playing":
-        return _transfer_failure(f"I could not confirm active playback on {names[source]}.")
+        return _music_failure(f"I could not confirm active playback on {names[source]}.")
     inactive_states = {"idle", "paused", "off", "standby"}
     if not destination or destination.get("state") not in inactive_states:
         if destination and destination.get("state") == "playing":
-            return _transfer_failure(f"{names[target]} is already playing. I left both players unchanged.")
-        return _transfer_failure(f"{names[target]} is not ready for a transfer.")
+            return _music_failure(f"{names[target]} is already playing. I left both players unchanged.")
+        return _music_failure(f"{names[target]} is not ready for a transfer.")
 
     domain, service = _MUSIC_ACTION_MAP["transfer_queue"]
     data = {"source_player": source, "auto_play": True}
@@ -347,12 +368,12 @@ async def _transfer_queue(
             timeout=_PLAY_MEDIA_TIMEOUT_SEC,
         )
     except TimeoutError:
-        return _transfer_failure("Music Assistant has not confirmed the transfer yet.")
+        return _music_failure("Music Assistant has not confirmed the transfer yet.")
     if not verify["success"]:
-        return _transfer_failure(failure_speech(service, names[target], verify))
+        return _music_failure(failure_speech(service, names[target], verify))
     after = await _read_player_state(ha_client, source)
     if not verify["verified"] or not after or after.get("state") not in inactive_states:
-        return _transfer_failure("I sent the transfer request but could not confirm that playback moved.")
+        return _music_failure("I sent the transfer request but could not confirm that playback moved.")
     return {
         "success": True,
         "action": service,
@@ -360,6 +381,111 @@ async def _transfer_queue(
         "new_state": "playing",
         "speech": f"Playback moved from {names[source]} to {names[target]}.",
         "executed_command": {"domain": domain, "service": service, "entity_id": target, "service_data": data},
+        "cacheable": False,
+    }
+
+
+def _group_members(state: dict | None) -> list[str] | None:
+    """Return HA's leader-first membership, distinguishing unknown from ungrouped."""
+    if not state or state.get("state") not in {"playing", "idle", "paused", "off", "standby"}:
+        return None
+    attrs = state.get("attributes")
+    if not isinstance(attrs, dict):
+        return None
+    features = attrs.get("supported_features")
+    if not isinstance(features, int) or not features & _FEATURE_GROUPING:
+        return None
+    members = attrs.get("group_members")
+    if not isinstance(members, list) or not all(isinstance(eid, str) and eid for eid in members):
+        return None
+    return members
+
+
+async def _verify_group_change(ha_client: Any, target: str, expected: set[str], keep_playing: bool) -> str | None:
+    """Poll only the commanded player. A grouping change can leave its transport state unchanged."""
+    deadline = asyncio.get_running_loop().time() + _GROUP_VERIFY_SEC
+    while True:
+        state = await _read_player_state(ha_client, target)
+        members = _group_members(state)
+        if state and members is not None:
+            if expected:
+                transport_ok = not keep_playing or state["state"] == "playing"
+                if transport_ok and members and members[0] == target and set(members) == expected:
+                    return state["state"]
+            elif not members or members == [target]:
+                return state["state"]
+        if asyncio.get_running_loop().time() >= deadline:
+            return None
+        await asyncio.sleep(0.25)
+
+
+async def _change_group(
+    action: dict, ha_client: Any, entity_index: Any, entity_matcher: Any, agent_id: str | None, span_collector: Any
+) -> dict:
+    action_name = action["action"].lower()
+    domain, service = _MUSIC_ACTION_MAP[action_name]
+    target = action.get("entity_id")
+    params = action.get("parameters") or {}
+    if not isinstance(target, str) or not target or not isinstance(params, dict):
+        return _music_failure("Which Music Assistant player should I use?")
+    additions = params.get("group_members", [])
+    if (
+        not isinstance(additions, list)
+        or not all(isinstance(item, str) and item for item in additions)
+        or len(set(additions)) != len(additions)
+        or target in additions
+        or bool(additions) != (service == "join")
+    ):
+        return _music_failure("I need distinct players for this group change.")
+
+    players = (target, *additions)
+    names = await _validated_players(players, ha_client, entity_index, entity_matcher, agent_id, span_collector)
+    if not names:
+        return _music_failure("I could not identify all the Music Assistant players.")
+    primary, *others = await asyncio.gather(*(_read_player_state(ha_client, player) for player in players))
+    members = _group_members(primary)
+    if not primary or members is None:
+        return _music_failure(f"I could not confirm grouping support on {names[target]}.")
+    playing = primary["state"] == "playing"
+    expected: set[str] = set()
+    data = None
+    if service == "unjoin":
+        if target not in members[1:]:
+            return _music_failure(f"{names[target]} is not a follower in a group.")
+        speech = f"{names[target]} left the group."
+    else:
+        if action_name == "join" and not playing:
+            return _music_failure(f"I could not confirm active playback on {names[target]}.")
+        if members and members[0] != target:
+            return _music_failure(f"{names[target]} already follows another player.")
+        for player, state in zip(additions, others, strict=True):
+            if not state or player in members or _group_members(state) not in ([], [player]):
+                return _music_failure(f"{names[player]} is not available to join this group.")
+            if state["state"] == "playing":
+                return _music_failure(f"{names[player]} is already playing. I left the group unchanged.")
+        expected = {*members, *players}
+        data = {"group_members": additions}
+        speech = f"{', '.join(names[player] for player in additions)} joined {names[target]}."
+
+    try:
+        async with asyncio.timeout(_PLAY_MEDIA_TIMEOUT_SEC + _GROUP_VERIFY_SEC):
+            result = await call_service_with_verification(
+                ha_client, domain, service, target, service_data=data, wait_for_state=False
+            )
+            if not result["success"]:
+                return _music_failure(failure_speech(action_name, names[target], result))
+            observed = await _verify_group_change(ha_client, target, expected, playing)
+    except TimeoutError:
+        observed = None
+    if observed is None:
+        return _music_failure("I could not confirm the requested group change.")
+    return {
+        "success": True,
+        "action": action_name,
+        "entity_id": target,
+        "new_state": observed,
+        "speech": speech,
+        "executed_command": {"domain": domain, "service": service, "entity_id": target, "service_data": data or {}},
         "cacheable": False,
     }
 
@@ -392,6 +518,8 @@ async def execute_music_action(
     action_name = action.get("action", "").lower()
     entity_query = action.get("entity", "")
 
+    if action_name in {"join", "group_players", "unjoin"}:
+        return await _change_group(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
     if action_name == "transfer_queue":
         return await _transfer_queue(action, ha_client, entity_index, entity_matcher, agent_id, span_collector)
 

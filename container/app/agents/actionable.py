@@ -667,6 +667,11 @@ class ActionableAgent(BaseAgent):
                     for entry, _ in scored
                     if entry.state == "playing" and self._is_music_assistant_player(entry.entity_id)
                 )
+                # A named or playing group may include idle followers outside the recall limit.
+                selected = keep.union(entry.entity_id for entry, _ in recalled)
+                for entry, _ in scored:
+                    if entry.entity_id in selected:
+                        keep.update(getattr(entry, "group_members", ()))
             keep.difference_update(entry.entity_id for entry, _ in recalled)
             recalled.extend(pair for pair in scored if pair[0].entity_id in keep)
         return self._with_last_entities(task, recalled, visible)
@@ -674,6 +679,33 @@ class ActionableAgent(BaseAgent):
     def _is_music_assistant_player(self, entity_id: str) -> bool:
         platform = getattr(self._ha_client, "cached_entity_platform", None)
         return callable(platform) and platform(entity_id) == "music_assistant"
+
+    def _music_group_labels(self, recalled: list[tuple[Any, RecallScore]]) -> dict[str, str]:
+        """Describe a group only when all its members are visible Music Assistant candidates."""
+        candidates = {entry.entity_id for entry, _ in recalled}
+        groups: set[tuple[str, ...]] = set()
+        for entry, _ in recalled:
+            members = getattr(entry, "group_members", ())
+            if len(members) > 1 and entry.entity_id in members and self._is_music_assistant_player(entry.entity_id):
+                groups.add(tuple(members))
+
+        # HA updates one player at a time. Avoid inferring a leader from conflicting reports.
+        labels: dict[str, str] = {}
+        seen: set[str] = set()
+        conflicts: set[str] = set()
+        for group in groups:
+            conflicts.update(seen.intersection(group))
+            seen.update(group)
+        for group in groups:
+            present = {eid for eid in group if eid in candidates and self._is_music_assistant_player(eid)}
+            if len(present) != len(group) or not conflicts.isdisjoint(group):
+                labels.update(dict.fromkeys(present, "group details unavailable"))
+                continue
+            leader, *followers = group
+            labels[leader] = f"group leader, followers: {', '.join(followers)}"
+            for follower in followers:
+                labels[follower] = f"follows {leader}"
+        return labels
 
     @staticmethod
     def _with_last_entities(
@@ -744,7 +776,8 @@ class ActionableAgent(BaseAgent):
         # Friendly names and states are untrusted (anyone who can rename a
         # device or set a text state controls them): delimited and bounded.
         candidate_lines = []
-        label_music_players = not playback and self.agent_card.agent_id == "music-agent"
+        music = self.agent_card.agent_id == "music-agent"
+        group_labels = self._music_group_labels(recalled) if music else {}
         for idx, (entry, _hits) in enumerate(recalled, start=1):
             entity_id = getattr(entry, "entity_id", "") or ""
             friendly_name = sanitize_untrusted_text(
@@ -752,8 +785,10 @@ class ActionableAgent(BaseAgent):
             )
             state = sanitize_untrusted_text(getattr(entry, "state", None) or "-", UNTRUSTED_STATE_MAX_CHARS)
             label = playback.labels.get(entity_id) if playback else None
-            if label_music_players and self._is_music_assistant_player(entity_id):
+            if music and not playback and self._is_music_assistant_player(entity_id):
                 label = "Music Assistant"
+            if entity_id in group_labels:
+                label = f"{label}, {group_labels[entity_id]}"
             suffix = f" [{label}]" if label else ""
             candidate_lines.append(f"{idx}. {entity_id} — {friendly_name} ({state}){suffix}")
         # An agent that declares no entity-requiring action treats the recall
@@ -2039,7 +2074,8 @@ class MediaAgent(_ConfigurableDomainAgent):
     description=(
         "Controls music playback via Music Assistant: play, pause, skip, volume, "
         "shuffle, repeat, library search, queue management, playlist/artist/album "
-        "selection, and moving current music playback to another room or speaker. "
+        "selection, moving current music playback to another room or speaker, "
+        "sharing playback across rooms, grouping and ungrouping speakers. "
         "Reports current track info and lists music players."
     ),
     skills=[

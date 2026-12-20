@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.entity.naming import choose_entity_name, compute_name_suppression
@@ -162,6 +163,12 @@ def state_to_entity_index_entry(
     features = attrs.get("supported_features") if domain == "assist_satellite" else None
     if not isinstance(features, int) or isinstance(features, bool) or features < 0:
         features = None
+    members = attrs.get("group_members") if domain == "media_player" else None
+    # HA puts the leader first. Filtering a malformed list could promote a different player.
+    if not isinstance(members, list) or not all(
+        isinstance(member, str) and re.fullmatch(r"media_player\.[a-z0-9_]+", member) for member in members
+    ):
+        members = []
     return EntityIndexEntry(
         entity_id=resolved_entity_id,
         friendly_name=name,
@@ -178,6 +185,7 @@ def state_to_entity_index_entry(
         has_date=bool(attrs.get("has_date", False)),
         has_time=bool(attrs.get("has_time", False)),
         supported_features=features,
+        group_members=members,
     )
 
 

@@ -557,6 +557,16 @@ request has priority over this history (`app/agents/turn_scope.py`):
   `music_assistant.transfer_queue` once with explicit source and autoplay.
   Confirmation requires playback at the destination and an inactive source.
   Transfers are excluded from action caching.
+- `music-agent` treats a known synchronized group as one source. The entity
+  index retains HA's leader-first `group_members` as runtime metadata. Only
+  visible candidates can appear by ID in group labels. The LLM selects the
+  leader (`entity_id`) and the new followers (`parameters.group_members`).
+  `join` requires active playback. `group_players` also permits an idle leader
+  for explicit group creation. Both call `media_player.join` once after
+  validating all requested players, current states and grouping support.
+  The leader must report the existing and new members and retain any active
+  playback. `unjoin` calls `media_player.unjoin` on one follower and checks
+  its membership. The action cache rejects both services on write and replay.
 - A unique agent-visible ESPHome Assistant Volume number on the originating
   device joins the candidate list for volume actions only. The executor checks
   the selected ID against that control and rechecks visibility before writing.

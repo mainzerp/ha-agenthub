@@ -113,3 +113,36 @@ async def test_imported_queue_transfer_is_invalidated_before_replay():
     assert isinstance(result, ActionReplayRejected)
     assert result.reason == "invalid_command"
     manager.action_cache.invalidate_by_entry_id.assert_called_once_with("row")
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [("join", {"group_members": ["media_player.kitchen"]}), ("unjoin", {})],
+)
+@pytest.mark.asyncio
+async def test_player_group_changes_skip_storage_and_reject_imported_rows_without_a_satellite(service, data):
+    manager = CacheManager(Mock())
+    entry = ActionCacheEntry(
+        query_text="Change the office group",
+        language="en",
+        agent_id="music-agent",
+        response_text="Updated the group.",
+        cached_action=CachedAction(
+            service=f"media_player/{service}", entity_id="media_player.office", service_data=data
+        ),
+    )
+    manager.action_cache.store = Mock()
+    await manager.store_action_async(entry)
+    manager.action_cache.store.assert_not_called()
+
+    manager.action_cache.lookup_with_id = Mock(return_value=("row", entry, 1.0))
+    manager.action_cache.invalidate_by_entry_id = Mock()
+    execute = AsyncMock(return_value={"success": True})
+    result = await manager.try_replay_action(
+        query_text=entry.query_text, check_visibility=AsyncMock(return_value=True), execute_cached_action=execute
+    )
+
+    execute.assert_not_awaited()
+    assert isinstance(result, ActionReplayRejected)
+    assert result.reason == "invalid_command"
+    manager.action_cache.invalidate_by_entry_id.assert_called_once_with("row")

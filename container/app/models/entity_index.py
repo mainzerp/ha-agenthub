@@ -56,6 +56,12 @@ class EntityIndexEntry(BaseModel):
     supported_features: int | None = Field(
         None, exclude=True, description="Runtime assist_satellite feature mask. None means unknown, zero means none."
     )
+    group_members: list[str] = Field(
+        default_factory=list,
+        exclude=True,
+        repr=False,
+        description="Runtime media player group in HA order. Check member visibility before use.",
+    )
     _content_hash: str | None = PrivateAttr(default=None)
 
     @property

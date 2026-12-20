@@ -259,6 +259,16 @@ With music playing in the kitchen, say “Move the music to the living room.” 
 
 Music Assistant moves the queue and starts playback on the destination. If the assistant cannot confirm the move, check both players before repeating the request.
 
+### Play music in several rooms
+
+While music plays in the kitchen, say “Play this in the living room too.” The kitchen stays in the group and keeps playing. If more than one queue is playing, name the source as well. Choose ungrouped speakers that are not already playing.
+
+- To create a group before starting music, say “Group the kitchen and living room speakers.” The first named speaker leads unless you specify another leader.
+- To remove a follower, say “Remove the living room from the kitchen group.”
+- To dissolve the group, say “Play only in the kitchen” when the kitchen leads. The assistant removes each known follower separately. Check the group in Music Assistant if any change cannot be confirmed.
+
+The music agent needs access to the speakers. They must support synchronized grouping with one another in Music Assistant. Two working individual players may use incompatible playback protocols.
+
 ### Timers
 
 ![Timers page for managing alarms and wake briefing](screenshots/15_timers.png)

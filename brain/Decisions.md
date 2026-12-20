@@ -4,6 +4,16 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Extend active playback through native player groups
+
+Moving a queue stops the original player. To keep it playing, the music LLM
+can choose a native join with that player as leader. HA membership is enough
+to distinguish several independent queues from one synchronized group without
+another model call. Membership changes can leave transport state unchanged,
+so confirm the requested membership and exclude these calls from replay.
+Remove followers individually because removing a leader has provider-specific
+consequences for other rooms.
+
 ## 2026-12-20 — Explicit source and destination for Music Assistant transfers
 
 Home Assistant can pick the first playing source when a transfer omits it.

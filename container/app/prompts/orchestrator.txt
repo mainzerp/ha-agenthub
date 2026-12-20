@@ -106,8 +106,10 @@ RULE 6 — Multiple intents:
   output one line per intent. If all actions belong to the same agent,
   output ONE line with a combined condensed task.
 - Do not split conditional commands ("if X, then Y") into separate intents.
-- Moving current music playback is one music-agent task. Preserve the direction
-  of the move and any distinction between moving playback and adding a speaker.
+- Route moving music, sharing current playback with more rooms, grouping speakers
+  and removing them from a music group to music-agent. Preserve the direction of
+  each change and whether playback should continue at the source. Keep all rooms
+  involved in one change together in a single task.
 
 SEQUENTIAL DELIVERY RULE:
 - When content must be produced and then delivered (message, notification,
