@@ -32,6 +32,7 @@ from app.db.repositories.mcp import AgentMcpToolsRepository, McpServerRepository
 from app.db.repositories.memory import MemoryRepository  # noqa: F401
 from app.db.repositories.plugin import PluginRepository  # noqa: F401
 from app.db.repositories.query_synonym_cache import QuerySynonymCacheRepository  # noqa: F401
+from app.db.repositories.satellite_profile import SatelliteProfileRepository  # noqa: F401
 from app.db.repositories.scheduled_timers import ScheduledTimersRepository  # noqa: F401
 from app.db.repositories.secrets import SecretsRepository  # noqa: F401
 from app.db.repositories.send_device_mapping import SendDeviceMappingRepository  # noqa: F401

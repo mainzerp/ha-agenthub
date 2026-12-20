@@ -1,13 +1,18 @@
-"""Admin satellites overview: devices, players, visibility, activity and unlinked Music Assistant players."""
+"""Admin satellites overview and profile settings: devices, players, visibility, activity, profiles."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import aiosqlite
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from app.api.routes.admin import _satellites
+from app.db.repositories.satellite_profile import SatelliteProfileRepository
 from app.ha_client.devices import DeviceDirectory, DeviceOrigin
 from app.ha_client.websocket import parse_entity_registry_rows
+from app.models.satellite_profile import SatelliteProfile
 
 pytestmark = pytest.mark.asyncio
 
@@ -109,12 +114,39 @@ def activity(monkeypatch):
     return repo
 
 
+@pytest.fixture(autouse=True)
+def profiles(monkeypatch):
+    """Stored profiles by device_id, served by a fake repository (no database)."""
+    stored: dict[str, SatelliteProfile] = {}
+    repo = Mock()
+    repo.list_all = AsyncMock(side_effect=lambda: dict(stored))
+    monkeypatch.setattr(_satellites, "SatelliteProfileRepository", repo)
+    return stored
+
+
+@pytest.fixture
+def stored_profiles(db_repository, monkeypatch):
+    """Use the real repository against the temporary test database."""
+    monkeypatch.setattr(_satellites, "SatelliteProfileRepository", SatelliteProfileRepository)
+    return db_repository
+
+
+def _client(request) -> httpx.AsyncClient:
+    app = FastAPI()
+    app.include_router(_satellites.router, prefix="/api/admin")
+    app.state.ha_client = request.app.state.ha_client
+    app.state.entity_index = request.app.state.entity_index
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+
+
 async def test_no_ha_client_returns_empty_overview():
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     assert await _satellites.get_satellites_overview(request) == {
         "registry_loaded": False,
         "satellites": [],
         "unlinked_music_assistant_players": [],
+        "media_players": [],
+        "orphaned_profiles": [],
     }
 
 
@@ -307,7 +339,13 @@ async def test_registry_failure_and_missing_index_return_empty_overview():
     ha.get_entity_registry.side_effect = RuntimeError("ws down")
     request.app.state.entity_index = None
     result = await _satellites.get_satellites_overview(request)
-    assert result == {"registry_loaded": False, "satellites": [], "unlinked_music_assistant_players": []}
+    assert result == {
+        "registry_loaded": False,
+        "satellites": [],
+        "unlinked_music_assistant_players": [],
+        "media_players": [],
+        "orphaned_profiles": [],
+    }
 
 
 async def test_without_entity_index_falls_back_to_device_area_and_registry_names():
@@ -346,3 +384,246 @@ async def test_iso_utc_normalizes_stored_timestamps():
     assert _satellites._iso_utc("2026-12-19T11:15:00+01:00") == "2026-12-19T10:15:00Z"
     assert _satellites._iso_utc("garbage") is None
     assert _satellites._iso_utc(None) is None
+
+
+async def test_overview_includes_profile_media_players_and_orphaned_profiles(profiles):
+    profiles["dev1"] = SatelliteProfile(preferred_player=SONOS)
+    profiles["gone"] = SatelliteProfile(preferred_player=MA)
+    request, _, _ = _request()
+    result = await _satellites.get_satellites_overview(request)
+
+    assert result["satellites"][0]["profile"] == {"preferred_player": SONOS, "linked_player": None}
+    assert result["orphaned_profiles"] == [
+        {"device_id": "gone", "profile": {"preferred_player": MA, "linked_player": None}}
+    ]
+    players = result["media_players"]
+    # Area name first (None last), then name; the area falls back to the device's area.
+    assert [p["entity_id"] for p in players] == [PLAYER, SONOS, ON_DEVICE_MA, UNLINKED, OTHER_ROOM, MA]
+    assert players[0] == {
+        "entity_id": PLAYER,
+        "name": "Echo Kitchen",
+        "area_name": "Kitchen",
+        "platform": "esphome",
+        "available": True,
+        "visible_to": BOTH,
+    }
+    assert players[2]["area_name"] == "Kitchen"
+    assert players[3]["area_name"] == "Living Room"
+    assert (players[5]["area_name"], players[5]["platform"], players[5]["available"]) == (
+        None,
+        "music_assistant",
+        True,
+    )
+    assert players[4]["available"] is None
+
+
+async def test_profile_defaults_and_orphans_need_a_loaded_registry(profiles):
+    profiles["gone"] = SatelliteProfile(preferred_player=MA)
+    request, _, _ = _request(registry_loaded=False)
+    result = await _satellites.get_satellites_overview(request)
+    assert result["satellites"][0]["profile"] == {"preferred_player": None, "linked_player": None}
+    assert result["orphaned_profiles"] == []
+
+    request, ha, _ = _request()
+    ha.get_entity_registry.side_effect = RuntimeError("ws down")
+    assert (await _satellites.get_satellites_overview(request))["orphaned_profiles"] == []
+
+
+async def test_profile_repository_failure_degrades_to_empty_profiles(monkeypatch):
+    repo = Mock()
+    repo.list_all = AsyncMock(side_effect=RuntimeError("db locked"))
+    monkeypatch.setattr(_satellites, "SatelliteProfileRepository", repo)
+    request, _, _ = _request()
+    result = await _satellites.get_satellites_overview(request)
+    assert result["satellites"][0]["profile"] == {"preferred_player": None, "linked_player": None}
+    assert result["orphaned_profiles"] == []
+
+
+async def test_media_player_visibility_is_reported_per_agent(visible):
+    async def check(agent_id, entity_id, index, **kwargs):
+        return not (entity_id == OTHER_ROOM and agent_id == "music-agent")
+
+    visible.side_effect = check
+    request, _, _ = _request()
+    players = (await _satellites.get_satellites_overview(request))["media_players"]
+    other = next(p for p in players if p["entity_id"] == OTHER_ROOM)
+    assert other["visible_to"] == {"media-agent": True, "music-agent": False}
+
+
+async def test_put_profile_saves_and_overview_reads_it(stored_profiles):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/dev1/profile", json={"preferred_player": SONOS})
+    assert response.status_code == 200
+    assert response.json() == {"device_id": "dev1", "profile": {"preferred_player": SONOS, "linked_player": None}}
+    assert (await SatelliteProfileRepository.get("dev1")).preferred_player == SONOS
+    overview = await _satellites.get_satellites_overview(request)
+    assert overview["satellites"][0]["profile"] == {"preferred_player": SONOS, "linked_player": None}
+    assert overview["orphaned_profiles"] == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"preferred_player": SONOS, "volume": 3},
+        {"preferred_player": "light.kitchen"},
+        {"preferred_player": "media_player.Kitchen"},
+    ],
+)
+async def test_put_profile_rejects_unknown_keys_and_invalid_ids(profiles, body):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/dev1/profile", json=body)
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("device_id", ["dev.1", "dev%201", "x" * 65])
+async def test_put_profile_rejects_bad_device_id(profiles, device_id):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put(f"/api/admin/satellites/{device_id}/profile", json={"preferred_player": SONOS})
+    assert response.status_code == 422
+
+
+async def test_put_profile_rejects_player_missing_from_index(profiles):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put(
+            "/api/admin/satellites/dev1/profile", json={"preferred_player": "media_player.gone"}
+        )
+    assert response.status_code == 400
+    assert "media_player.gone" in response.json()["detail"]
+    _satellites.SatelliteProfileRepository.save.assert_not_called()
+
+
+async def test_put_profile_without_entity_index_is_unavailable(profiles):
+    request, _, _ = _request()
+    request.app.state.entity_index = None
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/dev1/profile", json={"preferred_player": SONOS})
+    assert response.status_code == 503
+
+
+async def test_put_profile_on_non_satellite_device_is_not_found(profiles):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/sonos1/profile", json={"preferred_player": SONOS})
+    assert response.status_code == 404
+    _satellites.SatelliteProfileRepository.save.assert_not_called()
+
+
+async def test_put_profile_skips_device_check_until_registry_loaded(stored_profiles):
+    request, _, _ = _request(registry_loaded=False)
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/sonos1/profile", json={"preferred_player": SONOS})
+    assert response.status_code == 200
+    assert (await SatelliteProfileRepository.get("sonos1")).preferred_player == SONOS
+
+
+async def test_clearing_an_orphaned_profile_deletes_the_row(stored_profiles):
+    await SatelliteProfileRepository.save("gone", SatelliteProfile(preferred_player=MA))
+    request, _, _ = _request()
+    assert (await _satellites.get_satellites_overview(request))["orphaned_profiles"] == [
+        {"device_id": "gone", "profile": {"preferred_player": MA, "linked_player": None}}
+    ]
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/gone/profile", json={"preferred_player": None})
+    assert response.status_code == 200
+    assert response.json() == {"device_id": "gone", "profile": {"preferred_player": None, "linked_player": None}}
+    async with aiosqlite.connect(str(stored_profiles)) as db:
+        cursor = await db.execute("SELECT COUNT(*) FROM satellite_profiles")
+        assert (await cursor.fetchone())[0] == 0
+    assert (await _satellites.get_satellites_overview(request))["orphaned_profiles"] == []
+
+
+def _player_relations(device):
+    return [(p["entity_id"], p["relation"], p["source_entity_id"]) for p in device["players"]]
+
+
+async def test_linked_player_becomes_a_linked_row_and_leaves_the_unlinked_list(profiles):
+    profiles["dev1"] = SatelliteProfile(linked_player=UNLINKED)
+    request, _, _ = _request()
+    result = await _satellites.get_satellites_overview(request)
+    # Two own players on the device: no unambiguous source.
+    assert _player_relations(result["satellites"][0]) == [
+        (PLAYER, "device", None),
+        (ON_DEVICE_MA, "device", None),
+        (UNLINKED, "linked", None),
+        (MA, "music_assistant", PLAYER),
+        (SONOS, "room", None),
+    ]
+    assert result["unlinked_music_assistant_players"] == []
+    assert result["satellites"][0]["profile"] == {"preferred_player": None, "linked_player": UNLINKED}
+
+
+async def test_linked_player_source_is_the_single_own_player(profiles):
+    profiles["dev1"] = SatelliteProfile(linked_player=UNLINKED)
+    rows = [r for r in _registry_rows() if r["entity_id"] != ON_DEVICE_MA]
+    request, _, _ = _request(rows=rows)
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    assert (UNLINKED, "linked", PLAYER) in _player_relations(device)
+
+
+async def test_linked_player_replaces_room_relation_but_never_device(profiles):
+    profiles["dev1"] = SatelliteProfile(linked_player=SONOS)
+    request, _, _ = _request()
+    relations = _player_relations((await _satellites.get_satellites_overview(request))["satellites"][0])
+    assert (SONOS, "linked", None) in relations
+    assert all(not (eid == SONOS and rel == "room") for eid, rel, _ in relations)
+
+    profiles["dev1"] = SatelliteProfile(linked_player=PLAYER)
+    request, _, _ = _request()
+    relations = _player_relations((await _satellites.get_satellites_overview(request))["satellites"][0])
+    assert (PLAYER, "device", None) in relations
+    assert all(rel != "linked" for _, rel, _ in relations)
+
+
+async def test_hidden_or_unindexed_linked_player_is_not_listed(profiles):
+    profiles["dev1"] = SatelliteProfile(linked_player=UNLINKED)
+    rows = [dict(r, hidden_by="user") if r["entity_id"] == UNLINKED else r for r in _registry_rows()]
+    request, _, _ = _request(rows=rows)
+    relations = _player_relations((await _satellites.get_satellites_overview(request))["satellites"][0])
+    assert all(rel != "linked" for _, rel, _ in relations)
+
+    profiles["dev1"] = SatelliteProfile(linked_player="media_player.not_indexed")
+    request, _, _ = _request()
+    relations = _player_relations((await _satellites.get_satellites_overview(request))["satellites"][0])
+    assert all(rel != "linked" for _, rel, _ in relations)
+
+
+@pytest.mark.parametrize(
+    ("linked", "detail"),
+    [(PLAYER, "already a player of this device"), ("media_player.gone", "not an indexed media_player")],
+)
+async def test_put_profile_rejects_own_or_unknown_linked_player(profiles, linked, detail):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/dev1/profile", json={"linked_player": linked})
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+    _satellites.SatelliteProfileRepository.save.assert_not_called()
+
+
+async def test_put_profile_replaces_the_full_profile(stored_profiles):
+    request, _, _ = _request()
+    async with _client(request) as client:
+        response = await client.put(
+            "/api/admin/satellites/dev1/profile", json={"preferred_player": SONOS, "linked_player": UNLINKED}
+        )
+        assert response.json()["profile"] == {"preferred_player": SONOS, "linked_player": UNLINKED}
+        response = await client.put("/api/admin/satellites/dev1/profile", json={"linked_player": UNLINKED})
+    assert response.status_code == 200
+    assert response.json()["profile"] == {"preferred_player": None, "linked_player": UNLINKED}
+    assert await SatelliteProfileRepository.get("dev1") == SatelliteProfile(linked_player=UNLINKED)
+
+
+async def test_clearing_an_orphan_with_both_fields_deletes_the_row(stored_profiles):
+    await SatelliteProfileRepository.save("gone", SatelliteProfile(preferred_player=MA, linked_player=UNLINKED))
+    request, _, _ = _request()
+    assert (await _satellites.get_satellites_overview(request))["orphaned_profiles"] == [
+        {"device_id": "gone", "profile": {"preferred_player": MA, "linked_player": UNLINKED}}
+    ]
+    async with _client(request) as client:
+        response = await client.put("/api/admin/satellites/gone/profile", json={})
+    assert response.status_code == 200
+    assert await SatelliteProfileRepository.list_all() == {}

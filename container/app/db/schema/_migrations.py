@@ -25,7 +25,7 @@ from pathlib import Path
 import aiosqlite
 
 from app.db.schema import _column_exists
-from app.db.schema._tables import VOICE_TURNS_DDL, VOICE_TURNS_INDEXES
+from app.db.schema._tables import SATELLITE_PROFILES_DDL, VOICE_TURNS_DDL, VOICE_TURNS_INDEXES
 from app.defaults import (
     AI_TASK_HELPER_AGENT_CONFIGS,
     CACHE_DEFAULTS,
@@ -1264,6 +1264,13 @@ async def _migrate_to_58(db: aiosqlite.Connection) -> None:
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (58)")
 
 
+async def _migrate_to_59(db: aiosqlite.Connection) -> None:
+    # Migration 59: per-satellite settings, one JSON profile per Home
+    # Assistant device_id (``satellite_profiles``). Idempotent: IF NOT EXISTS.
+    await db.execute(SATELLITE_PROFILES_DDL)
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (59)")
+
+
 # Ordered registry of (version, migration_callable). Each migration records
 # its own version marker. Applied in ascending order for versions greater
 # than the current schema version.
@@ -1325,6 +1332,7 @@ MIGRATIONS: list[tuple[int, Callable[[aiosqlite.Connection], Awaitable[None]]]] 
     (56, _migrate_to_56),
     (57, _migrate_to_57),
     (58, _migrate_to_58),
+    (59, _migrate_to_59),
 ]
 
 

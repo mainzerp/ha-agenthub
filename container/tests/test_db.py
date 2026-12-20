@@ -54,6 +54,7 @@ class TestSchemaCreation:
             "trace_spans",
             "trace_summary",
             "send_device_mappings",
+            "satellite_profiles",
         }
         async with aiosqlite.connect(str(db_repository)) as db:
             cursor = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -2034,3 +2035,159 @@ class TestCacheValidatorAuditRepository:
         assert total == 1
         assert rows[0]["entry_id"] == "entry-new"
         assert rows[0]["deleted"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Satellite profiles (migration 59)
+# ---------------------------------------------------------------------------
+
+
+class TestSatelliteProfilesSchema:
+    async def test_latest_schema_version_is_59(self):
+        from app.db.schema._migrations import LATEST_SCHEMA_VERSION
+
+        assert LATEST_SCHEMA_VERSION == 59
+
+    async def test_migration_59_creates_table_and_can_run_twice(self):
+        from app.db.schema._migrations import _migrate_to_59
+
+        async with aiosqlite.connect(":memory:") as db:
+            await db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+            await _migrate_to_59(db)
+            await db.execute("INSERT INTO satellite_profiles VALUES ('dev1', '{}', '2026-12-19T10:00:00+00:00')")
+            await _migrate_to_59(db)
+            cursor = await db.execute("SELECT device_id FROM satellite_profiles")
+            assert await cursor.fetchall() == [("dev1",)]
+            cursor = await db.execute("SELECT version FROM schema_version")
+            assert await cursor.fetchall() == [(59,)]
+
+    async def test_fresh_install_and_migrations_agree(self, tmp_path):
+        from app.db.schema import _create_indexes, _create_tables, _run_migrations, _seed_defaults
+        from tests.helpers import shutdown_aiosqlite
+
+        db = await aiosqlite.connect(str(tmp_path / "fresh.db"))
+        try:
+            await _create_tables(db)
+            await _create_indexes(db)
+            await _seed_defaults(db)
+            await _run_migrations(db)
+            await db.commit()
+            cursor = await db.execute("SELECT MAX(version) FROM schema_version")
+            assert (await cursor.fetchone())[0] == 59
+            cursor = await db.execute("PRAGMA table_info(satellite_profiles)")
+            columns = [(row[1], row[2], row[3], row[5]) for row in await cursor.fetchall()]
+        finally:
+            await shutdown_aiosqlite(db)
+        # (name, type, notnull, pk)
+        assert columns == [("device_id", "TEXT", 0, 1), ("profile", "TEXT", 1, 0), ("updated_at", "TEXT", 1, 0)]
+
+
+class TestSatelliteProfileRepository:
+    async def test_save_get_roundtrip_and_list_all(self, db_repository):
+        from app.db.repository import SatelliteProfileRepository
+        from app.models.satellite_profile import SatelliteProfile
+
+        stored = await SatelliteProfileRepository.save("dev1", SatelliteProfile(preferred_player="media_player.den"))
+        assert stored.preferred_player == "media_player.den"
+        assert (await SatelliteProfileRepository.get("dev1")).preferred_player == "media_player.den"
+        assert (await SatelliteProfileRepository.get("other")).preferred_player is None
+        assert await SatelliteProfileRepository.list_all() == {"dev1": stored}
+
+        async with aiosqlite.connect(str(db_repository)) as db:
+            cursor = await db.execute("SELECT profile, updated_at FROM satellite_profiles WHERE device_id = 'dev1'")
+            profile, updated_at = await cursor.fetchone()
+        assert json.loads(profile) == {"preferred_player": "media_player.den"}
+        assert updated_at
+
+    async def test_saving_an_empty_profile_deletes_the_row(self, db_repository):
+        from app.db.repository import SatelliteProfileRepository
+        from app.models.satellite_profile import SatelliteProfile
+
+        await SatelliteProfileRepository.save("dev1", SatelliteProfile(preferred_player="media_player.den"))
+        await SatelliteProfileRepository.save("dev1", SatelliteProfile())
+        assert await SatelliteProfileRepository.list_all() == {}
+        async with aiosqlite.connect(str(db_repository)) as db:
+            cursor = await db.execute("SELECT COUNT(*) FROM satellite_profiles")
+            assert (await cursor.fetchone())[0] == 0
+
+    async def test_reads_are_served_from_cache_after_first_load(self, db_repository, monkeypatch):
+        from app.db.repositories import satellite_profile as module
+        from app.db.repository import SatelliteProfileRepository
+        from app.models.satellite_profile import SatelliteProfile
+
+        async with aiosqlite.connect(str(db_repository)) as db:
+            await db.execute(
+                "INSERT INTO satellite_profiles VALUES ('dev1', '{\"preferred_player\": \"media_player.den\"}', 'x')"
+            )
+            await db.commit()
+        assert (await SatelliteProfileRepository.get("dev1")).preferred_player == "media_player.den"
+
+        def no_reads():
+            raise AssertionError("cached reads must not touch the database")
+
+        monkeypatch.setattr(module, "get_db_read", no_reads)
+        assert (await SatelliteProfileRepository.get("dev1")).preferred_player == "media_player.den"
+        await SatelliteProfileRepository.save("dev2", SatelliteProfile(preferred_player="media_player.tv"))
+        assert (await SatelliteProfileRepository.get("dev2")).preferred_player == "media_player.tv"
+        assert set(await SatelliteProfileRepository.list_all()) == {"dev1", "dev2"}
+
+    async def test_invalid_rows_read_as_empty_and_warn_once(self, db_repository, caplog):
+        from app.db.repository import SatelliteProfileRepository
+
+        async with aiosqlite.connect(str(db_repository)) as db:
+            await db.executemany(
+                "INSERT INTO satellite_profiles VALUES (?, ?, 'x')",
+                [
+                    ("corrupt", "{not json"),
+                    ("wrong", '{"preferred_player": "light.kitchen"}'),
+                    ("newer", '{"preferred_player": "media_player.den", "future_field": 1}'),
+                ],
+            )
+            await db.commit()
+        with caplog.at_level("WARNING", logger="app.db.repositories.satellite_profile"):
+            assert (await SatelliteProfileRepository.get("corrupt")).preferred_player is None
+            assert (await SatelliteProfileRepository.get("wrong")).preferred_player is None
+            assert (await SatelliteProfileRepository.get("corrupt")).preferred_player is None
+            assert (await SatelliteProfileRepository.get("newer")).preferred_player == "media_player.den"
+            profiles = await SatelliteProfileRepository.list_all()
+        assert set(profiles) == {"corrupt", "wrong", "newer"}
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert sorted(r.args[0] for r in warnings) == ["corrupt", "wrong"]
+
+    async def test_roundtrip_with_both_fields(self, db_repository):
+        from app.db.repositories.satellite_profile import invalidate_satellite_profile_cache
+        from app.db.repository import SatelliteProfileRepository
+        from app.models.satellite_profile import SatelliteProfile
+
+        profile = SatelliteProfile(preferred_player="media_player.den", linked_player="media_player.echo_ma")
+        await SatelliteProfileRepository.save("dev1", profile)
+        invalidate_satellite_profile_cache()  # force a reload from the database
+        assert await SatelliteProfileRepository.get("dev1") == profile
+        await SatelliteProfileRepository.save("dev1", SatelliteProfile(linked_player="media_player.echo_ma"))
+        invalidate_satellite_profile_cache()
+        assert await SatelliteProfileRepository.get("dev1") == SatelliteProfile(linked_player="media_player.echo_ma")
+
+
+class TestSatelliteProfileModel:
+    def test_fields_validate_the_media_player_pattern(self):
+        from pydantic import ValidationError
+
+        from app.models.satellite_profile import SatelliteProfile
+
+        profile = SatelliteProfile(preferred_player="media_player.den", linked_player="media_player.echo_ma_2")
+        assert profile.model_dump() == {
+            "preferred_player": "media_player.den",
+            "linked_player": "media_player.echo_ma_2",
+        }
+        for field in ("preferred_player", "linked_player"):
+            for bad in ("light.den", "media_player.Den", "media_player."):
+                with pytest.raises(ValidationError):
+                    SatelliteProfile(**{field: bad})
+
+    def test_unknown_stored_keys_are_ignored_and_empty_means_all_null(self):
+        from app.models.satellite_profile import SatelliteProfile
+
+        profile = SatelliteProfile.model_validate_json('{"linked_player": "media_player.x", "future": 1}')
+        assert profile == SatelliteProfile(linked_player="media_player.x")
+        assert not profile.is_empty()
+        assert SatelliteProfile().is_empty()

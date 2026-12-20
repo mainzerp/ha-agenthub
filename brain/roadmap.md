@@ -79,17 +79,27 @@ Live pipeline in board format — headings are columns, cards are
   Shows sharing a conversation ID can answer their own questions independently
   and offline targets are skipped. Hardware untested. SAT-03 links are now
   visible on `/dashboard/satellites`, including why a Music Assistant player
-  stayed unlinked. Next, add SAT-08 settings as one JSON profile per device
-  (see Decisions), starting with a preferred player once the page has been
-  checked against the Shows.
+  stayed unlinked (`8a7cc43`, image `test-satellites`). SAT-08 started:
+  `satellite_profiles` (migration 59) stores one JSON profile per device with
+  `preferred_player` and `linked_player`. Next, add fields only with the
+  code that reads them.
   [Scope and priorities for all seven packages](satellites.md)
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,
   an explicit remote player and ambiguous local players. Hardware untested.
   Unlinked Sendspin and Music Assistant players are listed with a reason on
-  `/dashboard/satellites`. Next, check that list with the Shows, then review
-  transfers and group changes.
+  `/dashboard/satellites`. A per-satellite preferred player is marked
+  `preferred for music` in the candidate list when the agent may see it.
+  Verify: set it on one Show to a player in another room, ask for music
+  without a destination (plays there), then name a room (room wins).
+  Live check 2026-12-20: each Show's own ESPHome player (visible again) is the
+  listening device. Its Music Assistant player carries a Music Assistant
+  universal player ID (`up…`), so it is never linked to that player and
+  only counts by room (Kitchen area set by the owner). The profile field
+  `linked_player` now links it manually. Verify: link each Show's Music
+  Assistant player, play music, then say "lauter" without a destination (no
+  question about which player). Next, review transfers and group changes.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.
@@ -97,7 +107,10 @@ Live pipeline in board format — headings are columns, cards are
   in either case. Hardware untested. DASH-01/02/03 built, not yet checked by
   the owner: open `/dashboard/satellites` and confirm each Show appears with
   its room, availability, capabilities, players, agent visibility and recent
-  requests. Next, profile editing on that page (DASH-04/05).
+  requests. DASH-04/05 started: each card edits the preferred music player
+  and the linked player and warns when the media or music agent cannot see
+  them; profiles of removed
+  devices can be deleted. Not yet checked by the owner or in a browser.
 
 ## Testing
 

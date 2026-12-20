@@ -395,6 +395,40 @@ class TestDashboardTemplateRendering:
         assert "x-html" not in html
         assert "fetch(" not in html
 
+    async def test_satellites_page_renders_settings_markers(self, dashboard_client: httpx.AsyncClient):
+        resp = await dashboard_client.get("/dashboard/satellites")
+        html = resp.text
+        assert "Preferred music player" in html
+        assert "No preference" in html
+        assert 'class="form-select sat-settings-select"' in html
+        assert "saveProfile(sat)" in html
+        assert "/profile'" in html
+        assert "method: 'PUT'" in html
+        assert "Linked player" in html
+        assert "'sat-linked-player-' + sat.device_id" in html
+        assert "setDraft(sat, 'linked_player'" in html
+        assert "preferred_player: preferredPlayer || null," in html
+        assert "linked_player: linkedPlayer || null" in html
+        assert "this.putProfile(id, null, null)" in html
+        assert "Linked in settings" in html
+        assert "Profiles for removed devices" in html
+        assert "removeOrphan(o)" in html
+        assert "cannot see this player" in html
+        assert "orphaned_profiles" in html
+        assert "media_players" in html
+        assert "x-html" not in html
+        assert "fetch(" not in html
+
+    async def test_satellites_page_hides_alpine_warning_once_alpine_starts(self, dashboard_client: httpx.AsyncClient):
+        resp = await dashboard_client.get("/dashboard/satellites")
+        html = resp.text
+        banner = html.find('id="satellites-alpine-warning"')
+        script = html.find("getElementById('satellites-alpine-warning')")
+        assert banner != -1
+        assert script > banner
+        assert "addEventListener('alpine:init'" in html[script:]
+        assert "banner.style.display = 'none'" in html[script:]
+
     async def test_satellites_page_nav_entry_before_timers(self, dashboard_client: httpx.AsyncClient):
         resp = await dashboard_client.get("/dashboard/satellites")
         html = resp.text

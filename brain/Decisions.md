@@ -4,6 +4,28 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-20 — Link a satellite's Music Assistant player manually in its profile
+
+Live data showed every Echo Show's Music Assistant player on its own HA
+device with a Music Assistant universal player ID (`up` + hash): neither an
+entity ID nor a MAC, so no registry rule can link it to the Show's ESPHome
+player, and guessing from names is fragile. The profile field `linked_player`
+lets the owner state the link; the voice path then gives that player the same
+facts as an automatic link (`linked to listening device`, `mirror of`), so the
+existing prompt rules apply unchanged and the LLM still decides. Superseded
+part of the entry below: the link correction is now built.
+
+## 2026-12-19 — A satellite's preferred player is a hint, not a redirect
+
+The first SAT-08 field is a preferred music player per satellite, the owner's
+choice over a manual correction of automatic player links (none has failed yet).
+It only labels that candidate `preferred for music` for the media and music
+agents. Routing every destination-less request to it in code would override a
+named room or player and add a second targeting path. The label keeps one
+decision point (the domain LLM), costs no extra call, and a player the agent
+cannot see is never labelled. A link correction is built only if the satellite
+page shows automatic links failing on the Shows.
+
 ## 2026-12-19 — Store per-satellite settings as one JSON profile per device
 
 SAT-08 needs settings per Assist satellite, and the roadmap adds fields over

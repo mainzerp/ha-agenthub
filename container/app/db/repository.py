@@ -24,6 +24,7 @@ from app.db.repositories import (  # noqa: F401
     MemoryRepository,
     PluginRepository,
     QuerySynonymCacheRepository,
+    SatelliteProfileRepository,
     ScheduledTimersRepository,
     SecretsRepository,
     SendDeviceMappingRepository,

@@ -58,6 +58,17 @@
     overflow-wrap: anywhere;
 }
 
+.sat-settings-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.sat-settings-select {
+    max-width: 32rem;
+}
+
 .sat-activity {
     font-size: 0.8125rem;
     color: var(--color-mist);

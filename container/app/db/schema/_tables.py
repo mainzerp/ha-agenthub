@@ -40,6 +40,18 @@ VOICE_TURNS_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_voice_turns_speaker_profile ON voice_turns(speaker_profile_id)",
 )
 
+# Per-satellite settings: one row per Home Assistant device_id with a JSON
+# profile validated by ``app.models.satellite_profile.SatelliteProfile``, so
+# new profile fields need no migration. Shared by the fresh-install DDL and
+# migration 59.
+SATELLITE_PROFILES_DDL = """
+    CREATE TABLE IF NOT EXISTS satellite_profiles (
+        device_id TEXT PRIMARY KEY,
+        profile TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+"""
+
 
 async def _create_tables(db: aiosqlite.Connection) -> None:
     """Create all tables if they do not exist."""
@@ -452,3 +464,4 @@ async def _create_tables(db: aiosqlite.Connection) -> None:
         )
     """)
     await db.execute(VOICE_TURNS_DDL)
+    await db.execute(SATELLITE_PROFILES_DDL)

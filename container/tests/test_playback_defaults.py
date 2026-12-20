@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.agents.actionable import LightAgent, MediaAgent, MusicAgent
-from app.agents.playback_defaults import request_playback
+from app.agents.playback_defaults import request_playback, satellite_playback_defaults
+from app.db.repositories.satellite_profile import SatelliteProfileRepository
 from app.models.agent import DispatchTask, TaskContext
 from app.models.entity_index import EntityIndexEntry
+from app.models.satellite_profile import SatelliteProfile
 
 pytestmark = pytest.mark.asyncio
 
@@ -22,6 +24,18 @@ def _player(name, area="hall", state="idle"):
 
 def _task(description, device="left"):
     return DispatchTask(description=description, context=TaskContext(device_id=device, area_id="hall"))
+
+
+@pytest.fixture(autouse=True)
+def profiles(monkeypatch):
+    """Stored satellite profiles by device_id, served without a database."""
+    stored: dict[str, SatelliteProfile] = {}
+
+    async def get(device_id):
+        return stored.get(device_id, SatelliteProfile())
+
+    monkeypatch.setattr(SatelliteProfileRepository, "get", get)
+    return stored
 
 
 @pytest.fixture
@@ -154,6 +168,119 @@ async def test_cold_registry_and_shared_volume(setup_agent):
     await agent.handle_task(_task("turn it up"))
     assert "Voice volume: shared" in agent._call_llm.await_args.args[0][0]["content"]
     client.get_entity_registry.assert_awaited_once_with()
+
+
+def _registry_client():
+    client = MagicMock()
+    client.cached_entities_for_device.return_value = ("assist_satellite.left", "media_player.left")
+    client.cached_is_assistant_volume.return_value = False
+    client.cached_entity_platform.return_value = "esphome"
+    client.cached_media_player_sources.return_value = ()
+    return client
+
+
+@pytest.mark.parametrize(
+    ("preferred", "label"),
+    [
+        ("media_player.den", "preferred for music"),
+        ("media_player.left", "preferred for music, listening device, in this room"),
+    ],
+)
+async def test_visible_preferred_player_is_labelled_first_and_kept_local(profiles, preferred, label):
+    profiles["left"] = SatelliteProfile(preferred_player=preferred)
+    visible = [_player("left"), _player("den", "den")]
+    result = await satellite_playback_defaults(
+        TaskContext(device_id="left", area_id="hall"), _registry_client(), visible, "music-agent", MagicMock()
+    )
+    assert result.labels[preferred] == label
+    assert preferred in result.local_candidates
+
+
+async def test_invisible_preferred_player_adds_nothing(profiles):
+    profiles["left"] = SatelliteProfile(preferred_player="media_player.hidden")
+    visible = [_player("left"), _player("den", "den")]
+    result = await satellite_playback_defaults(
+        TaskContext(device_id="left", area_id="hall"), _registry_client(), visible, "music-agent", MagicMock()
+    )
+    assert "media_player.hidden" not in result.labels
+    assert "media_player.hidden" not in result.local_candidates
+    assert all("preferred for music" not in label for label in result.labels.values())
+
+
+async def test_profile_failure_keeps_the_other_defaults(monkeypatch):
+    monkeypatch.setattr(SatelliteProfileRepository, "get", AsyncMock(side_effect=RuntimeError("db locked")))
+    visible = [_player("left"), _player("den", "den")]
+    result = await satellite_playback_defaults(
+        TaskContext(device_id="left", area_id="hall"), _registry_client(), visible, "music-agent", MagicMock()
+    )
+    assert result is not None
+    assert result.labels == {"media_player.left": "listening device, in this room"}
+    assert result.local_candidates == frozenset({"media_player.left"})
+
+
+def _ma_client(members=("assist_satellite.left", "media_player.left")):
+    client = _registry_client()
+    client.cached_entities_for_device.return_value = members
+    client.cached_entity_platform.side_effect = lambda eid: "music_assistant" if ".ma_" in eid else "esphome"
+    # Automatic link: every Music Assistant player points at a player of another device.
+    client.cached_media_player_sources.side_effect = lambda eid: ("media_player.other",) if ".ma_" in eid else ()
+    return client
+
+
+async def _defaults(client, visible):
+    return await satellite_playback_defaults(
+        TaskContext(device_id="left", area_id="hall"), client, visible, "music-agent", MagicMock()
+    )
+
+
+async def test_manual_link_labels_mirror_and_overrides_automatic_source(profiles):
+    profiles["left"] = SatelliteProfile(linked_player="media_player.ma_echo")
+    visible = [_player("left"), _player("ma_echo", None), _player("ma_kitchen", None)]
+    result = await _defaults(_ma_client(), visible)
+    assert result.labels["media_player.ma_echo"] == (
+        "Music Assistant, linked to listening device, mirror of media_player.left"
+    )
+    assert "media_player.ma_echo" in result.local_candidates
+    # Only the manually linked player loses its automatic source facts.
+    assert result.labels["media_player.ma_kitchen"] == "Music Assistant, linked to another device"
+    assert "media_player.ma_kitchen" not in result.local_candidates
+
+
+async def test_manual_link_without_a_single_own_player_has_no_mirror(profiles):
+    profiles["left"] = SatelliteProfile(linked_player="media_player.ma_echo")
+    members = ("assist_satellite.left", "media_player.left", "media_player.left_2")
+    visible = [_player("left"), _player("left_2"), _player("ma_echo", None)]
+    result = await _defaults(_ma_client(members), visible)
+    assert result.labels["media_player.ma_echo"] == "Music Assistant, linked to listening device"
+
+
+async def test_invisible_linked_player_adds_nothing(profiles):
+    profiles["left"] = SatelliteProfile(linked_player="media_player.ma_hidden")
+    visible = [_player("left"), _player("ma_kitchen", None)]
+    result = await _defaults(_ma_client(), visible)
+    assert "media_player.ma_hidden" not in result.labels
+    assert "media_player.ma_hidden" not in result.local_candidates
+
+
+async def test_linked_and_preferred_player_keeps_preferred_first(profiles):
+    profiles["left"] = SatelliteProfile(linked_player="media_player.ma_echo", preferred_player="media_player.ma_echo")
+    visible = [_player("left"), _player("ma_echo", None)]
+    result = await _defaults(_ma_client(), visible)
+    assert result.labels["media_player.ma_echo"] == (
+        "preferred for music, Music Assistant, linked to listening device, mirror of media_player.left"
+    )
+
+
+async def test_preferred_player_survives_candidate_limit_and_guides_the_prompt(setup_agent, profiles):
+    profiles["left"] = SatelliteProfile(preferred_player="media_player.sonos")
+    entries = [_player(f"p{i}", "office") for i in range(25)] + [_player("left"), _player("sonos", "den")]
+    agent = setup_agent(MusicAgent, entries)
+    agent._call_llm = AsyncMock(return_value="Which player?")
+    await agent.handle_task(_task("play jazz"))
+    system = agent._call_llm.await_args.args[0][0]["content"]
+    assert "media_player.sonos — sonos (idle) [preferred for music]" in system
+    assert "prefer the candidate marked preferred for music" in system
+    assert "media_player.p20" not in system
 
 
 async def test_light_recall_remains_room_relative(setup_agent):

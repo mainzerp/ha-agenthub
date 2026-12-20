@@ -188,6 +188,7 @@ async def _clear_hot_path_caches():
     must not leak rows from one test's temporary database into the next.
     """
     from app.db.repositories.agent_config import invalidate_agent_config_cache
+    from app.db.repositories.satellite_profile import invalidate_satellite_profile_cache
     from app.llm.providers import invalidate_provider_params
     from app.security.encryption import invalidate_secret_cache
 
@@ -195,6 +196,7 @@ async def _clear_hot_path_caches():
         await invalidate_secret_cache()
         await invalidate_agent_config_cache()
         await invalidate_provider_params()
+        invalidate_satellite_profile_cache()
 
     await _clear()
     yield

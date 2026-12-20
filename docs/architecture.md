@@ -548,14 +548,30 @@ request has priority over this history (`app/agents/turn_scope.py`):
   device joins the candidate list for volume actions only. The executor checks
   the selected ID against that control and rechecks visibility before writing.
   A shared volume uses the normal player. Rejected controls never redirect a write.
+- Per-satellite settings live in `satellite_profiles` (migration 59): one JSON
+  profile per HA device ID, validated by `models/satellite_profile.py`
+  (`SatelliteProfile`, unknown stored keys ignored). `SatelliteProfileRepository`
+  loads every row once into process memory and updates that copy on each write,
+  so the voice path reads profiles without database I/O. A corrupt row reads as
+  an empty profile.
+- Profile fields only add candidate facts the agent may see; a hidden player
+  is never labelled and the LLM still chooses the target. A failed profile
+  read drops only the profile facts, not the other defaults.
+  - `linked_player` marks a player that plays through the satellite's speaker
+    (for Music Assistant universal player IDs that no registry link resolves).
+    It gets `linked to listening device`, plus `mirror of <own player>` when
+    the device has exactly one visible player, instead of automatic source
+    facts, and stays in recall.
+  - `preferred_player` gets `preferred for music` first in its label and
+    stays in recall.
 - Satellite player actions bypass action caching. Existing `media_player`
   entries are skipped for satellite requests and for unknown device links.
   Routing cache lookups remain independent.
 - The registry parse also records why a visible Music Assistant player has no
   HA counterpart (`EntityRegistryInfo.media_player_link_issues`). Only
   `GET /api/admin/satellites` and the Satellites dashboard page read it; the
-  voice path does not. That endpoint reuses the cached registry and adds one
-  state read and one trace query per page load.
+  voice path does not. That endpoint reuses the cached registry and the cached
+  profiles and adds one state read and one trace query per page load.
 
 ### Voice Follow-Up Questions
 

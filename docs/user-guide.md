@@ -238,13 +238,19 @@ The **Send Devices** page at `/dashboard/send-devices` maps notification targets
 
 ### Satellites
 
-The **Satellites** page at `/dashboard/satellites` shows what AgentHub knows about each Home Assistant Assist satellite, for example an Echo Show running ESPHome firmware. It is read-only and refreshes every 30 seconds while the tab is visible. Each device that has an `assist_satellite` entity gets a card with:
+The **Satellites** page at `/dashboard/satellites` shows what AgentHub knows about each Home Assistant Assist satellite, for example an Echo Show running ESPHome firmware, and holds its settings. It refreshes every 30 seconds while the tab is visible; a setting you are editing is kept across refreshes. Each device that has an `assist_satellite` entity gets a card with:
 
 - Its room, availability and capabilities: announcements, starting a conversation, and a separate assistant volume.
 - The media players a voice request from this device considers local: players on the same device, Music Assistant players linked to one of them, and other players in the same room. Each shows its state and whether the media and music agents may see it.
 - The ESPHome Assistant Volume control, if the device has one, and the requests from this device in the last 7 days with the time of the newest one.
+- **Settings**, saved together with one button:
+  - **Preferred music player**: when you ask this device for music without naming a player or room, the assistant prefers this player; naming a destination still wins, and the assistant decides from the full request. Choose **No preference** to remove it.
+  - **Linked player**: a player that plays through this device's speaker, typically its Music Assistant player when it stays under **Music Assistant players without a device link**. The assistant then treats it and the device's own player as one playback, for music and volume. Choose **None** to remove it.
+  - The page warns when the media or music agent is not allowed to see a chosen player, because the setting then has no effect for that agent.
 
-Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason. Such a player is never treated as a satellite's own player; voice requests can still reach it by name or room.
+Settings of devices that are no longer satellites in Home Assistant appear under **Profiles for removed devices**, where **Remove** deletes them.
+
+Links come from the Home Assistant device and entity registries. A Music Assistant player counts as linked when Home Assistant places it on the satellite's device, when its player ID is the entity ID of a Home Assistant player, or when its player ID is a MAC address that exactly one ESPHome media player carries. The section **Music Assistant players without a device link** lists the other Music Assistant players with the reason, except players chosen as a satellite's **Linked player**. An unlinked player is not treated as a satellite's own player; voice requests can still reach it by name or room.
 
 ### Timers
 

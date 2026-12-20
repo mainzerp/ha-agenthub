@@ -1,25 +1,29 @@
-"""Admin sub-router: Assist satellites with their rooms, players and recent activity.
+"""Admin sub-router: Assist satellites with their rooms, players, settings and recent activity.
 
-Read-only and fail-soft: HA, entity-index or database failures degrade the
-affected fields to ``null`` or empty lists instead of failing the request. The
-relationships mirror ``app.agents.playback_defaults.satellite_playback_defaults``:
-a player is on the listening device, a Music Assistant player linked to a
-player of the listening device, or in the satellite's room.
+The overview is read-only and fail-soft: HA, entity-index or database failures
+degrade the affected fields to ``null`` or empty lists instead of failing the
+request. The relationships mirror
+``app.agents.playback_defaults.satellite_playback_defaults``: a player is on the
+listening device, a Music Assistant player linked to a player of the listening
+device, or in the satellite's room. ``PUT /satellites/{device_id}/profile``
+stores the per-satellite settings (``SatelliteProfile``) read by the voice path.
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Path, Request
+from pydantic import ConfigDict
 
 from app.agents.satellite_targeting import satellite_status
-from app.db.repository import TraceSummaryRepository
+from app.db.repository import SatelliteProfileRepository, TraceSummaryRepository
 from app.entity.visibility import entity_is_visible
-from app.ha_client.devices import get_device_directory
+from app.ha_client.devices import DeviceDirectory, get_device_directory
 from app.ha_client.websocket import EntityRegistryInfo
+from app.models.satellite_profile import SatelliteProfile
 
 logger = logging.getLogger(__name__)
 
@@ -28,20 +32,49 @@ router = APIRouter()
 ACTIVITY_WINDOW_DAYS = 7
 _TIMER_AGENT = "timer-agent"
 _PLAYBACK_AGENTS = ("media-agent", "music-agent")
-_RELATION_ORDER = {"device": 0, "music_assistant": 1, "room": 2}
+_RELATION_ORDER = {"device": 0, "linked": 1, "music_assistant": 2, "room": 3}
+_DEVICE_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+class SatelliteProfileUpdate(SatelliteProfile):
+    """Dashboard: the full profile of one satellite; unknown keys are rejected (422)."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 def _empty_response(registry_loaded: bool = False) -> dict[str, Any]:
-    return {"registry_loaded": registry_loaded, "satellites": [], "unlinked_music_assistant_players": []}
+    return {
+        "registry_loaded": registry_loaded,
+        "satellites": [],
+        "unlinked_music_assistant_players": [],
+        "media_players": [],
+        "orphaned_profiles": [],
+    }
 
 
-async def _load_registry(ha_client: Any) -> EntityRegistryInfo:
+def _profile_payload(profile: SatelliteProfile | None) -> dict[str, Any]:
+    return (profile if profile is not None else SatelliteProfile()).model_dump(mode="json")
+
+
+async def _load_registry(ha_client: Any) -> tuple[EntityRegistryInfo, bool]:
+    """Return the entity registry and whether it was read (False: empty fallback)."""
     try:
         registry = await ha_client.get_entity_registry()
     except Exception:
-        logger.debug("Entity registry unavailable for satellites overview", exc_info=True)
-        return EntityRegistryInfo()
-    return registry if isinstance(registry, EntityRegistryInfo) else EntityRegistryInfo()
+        logger.debug("Entity registry unavailable for the satellites admin API", exc_info=True)
+        return EntityRegistryInfo(), False
+    if isinstance(registry, EntityRegistryInfo):
+        return registry, True
+    return EntityRegistryInfo(), False
+
+
+async def _load_profiles() -> dict[str, SatelliteProfile] | None:
+    """Return every stored satellite profile or None when the repository failed."""
+    try:
+        return await SatelliteProfileRepository.list_all()
+    except Exception:
+        logger.debug("Satellite profiles unavailable for satellites overview", exc_info=True)
+        return None
 
 
 async def _load_states(ha_client: Any) -> dict[str, dict[str, Any]] | None:
@@ -182,10 +215,11 @@ async def get_satellites_overview(request: Request):
         return _empty_response()
 
     entity_index = getattr(request.app.state, "entity_index", None)
-    registry = await _load_registry(ha_client)
+    registry, registry_read = await _load_registry(ha_client)
     registry_loaded = bool(getattr(ha_client, "hidden_entity_ids_loaded", False))
     states = await _load_states(ha_client)
     directory = get_device_directory()
+    profiles = await _load_profiles()
 
     satellite_ids = sorted(
         eid for eid in registry.device_ids if eid.startswith("assist_satellite.") and eid not in registry.hidden_ids
@@ -252,6 +286,15 @@ async def get_satellites_overview(request: Request):
         if area_id is not None:
             for eid in room_players.get(area_id, []):
                 relations.setdefault(eid, ("room", None))
+        # Manual link from the profile: replaces a Music Assistant or room relation, never "device".
+        linked = (profiles or {}).get(device_id, SatelliteProfile()).linked_player
+        if (
+            linked is not None
+            and linked in entries
+            and linked not in registry.hidden_ids
+            and relations.get(linked, ("", None))[0] != "device"
+        ):
+            relations[linked] = ("linked", device_players[0] if len(device_players) == 1 else None)
 
         player_rows: list[dict[str, Any]] = []
         for eid, (relation, source) in sorted(
@@ -290,22 +333,153 @@ async def get_satellites_overview(request: Request):
                 "players": player_rows,
                 "assistant_volume": volume_rows,
                 "activity": _activity_payload(activity, device_id),
+                "profile": _profile_payload((profiles or {}).get(device_id)),
             }
         )
     satellites.sort(key=lambda row: (row["name"].casefold(), row["device_id"]))
 
-    unlinked = await _unlinked_players(ha_client, registry, entries, set(by_device))
-    return {"registry_loaded": registry_loaded, "satellites": satellites, "unlinked_music_assistant_players": unlinked}
+    manually_linked = {
+        linked
+        for device_id in by_device
+        if (linked := (profiles or {}).get(device_id, SatelliteProfile()).linked_player) is not None
+    }
+    unlinked = await _unlinked_players(ha_client, registry, entries, set(by_device), manually_linked)
+    # Satellite membership is only trusted from a registry that was read and loaded.
+    orphaned = (
+        [
+            {"device_id": device_id, "profile": _profile_payload(profile)}
+            for device_id, profile in sorted(profiles.items())
+            if device_id not in by_device
+        ]
+        if profiles and registry_loaded and registry_read
+        else []
+    )
+    return {
+        "registry_loaded": registry_loaded,
+        "satellites": satellites,
+        "unlinked_music_assistant_players": unlinked,
+        "media_players": await _media_player_rows(entries, registry, states, directory, entity_index),
+        "orphaned_profiles": orphaned,
+    }
+
+
+async def _media_player_rows(
+    entries: dict[str, Any],
+    registry: EntityRegistryInfo,
+    states: dict[str, dict[str, Any]] | None,
+    directory: DeviceDirectory,
+    entity_index: Any,
+) -> list[dict[str, Any]]:
+    """Every indexed media player, the choices for a satellite's preferred player."""
+    rows: list[dict[str, Any]] = []
+    for eid, entry in entries.items():
+        if not eid.startswith("media_player."):
+            continue
+        origin = directory.lookup(registry.device_ids.get(eid))
+        area_id = _entry_area(entry) or (origin.area_id if origin is not None else None)
+        rows.append(
+            {
+                "entity_id": eid,
+                "name": _entity_name(eid, entries, registry),
+                "area_name": directory.area_name(area_id),
+                "platform": registry.platforms.get(eid),
+                "available": _player_available(states, eid),
+                "visible_to": await _visible_to(_PLAYBACK_AGENTS, eid, entity_index),
+            }
+        )
+    rows.sort(
+        key=lambda row: (
+            row["area_name"] is None,
+            (row["area_name"] or "").casefold(),
+            row["name"].casefold(),
+            row["entity_id"],
+        )
+    )
+    return rows
+
+
+async def _trusted_registry(ha_client: Any) -> EntityRegistryInfo | None:
+    """The entity registry when it is loaded and could be read now, else None (membership unknown)."""
+    if ha_client is None or not bool(getattr(ha_client, "hidden_entity_ids_loaded", False)):
+        return None
+    registry, registry_read = await _load_registry(ha_client)
+    return registry if registry_read else None
+
+
+def _has_satellite(registry: EntityRegistryInfo, device_id: str) -> bool:
+    return any(
+        eid.startswith("assist_satellite.") and owner == device_id and eid not in registry.hidden_ids
+        for eid, owner in registry.device_ids.items()
+    )
+
+
+async def _require_indexed_player(entity_index: Any, field: str, entity_id: str) -> None:
+    if entity_index is None:
+        raise HTTPException(status_code=503, detail=f"Entity index is not available; cannot validate {field}")
+    try:
+        entry = await entity_index.get_by_id_async(entity_id)
+    except Exception:
+        logger.debug("Entity index lookup failed for %s", entity_id, exc_info=True)
+        raise HTTPException(status_code=503, detail=f"Entity index lookup failed; cannot validate {field}") from None
+    if entry is None or getattr(entry, "entity_id", None) != entity_id:
+        raise HTTPException(status_code=400, detail=f"{field} {entity_id} is not an indexed media_player")
+
+
+@router.put("/satellites/{device_id}/profile")
+async def put_satellite_profile(
+    request: Request,
+    payload: SatelliteProfileUpdate,
+    device_id: Annotated[str, Path(pattern=_DEVICE_ID_PATTERN)],
+) -> dict[str, Any]:
+    """Replace a satellite's full profile (a missing field means null); all-null deletes the stored row.
+
+    A non-empty profile needs a device with an assist_satellite entity once the
+    registry is loaded (404 otherwise); clearing is always allowed so profiles
+    of removed devices can be deleted. ``linked_player`` may not be a player
+    of the same device (it is linked by device membership already).
+    """
+    profile = SatelliteProfile.model_validate(payload.model_dump())
+    if profile.is_empty():
+        stored = await SatelliteProfileRepository.save(device_id, profile)
+        logger.info("Satellite profile for device %s cleared", device_id)
+        return {"device_id": device_id, "profile": _profile_payload(stored)}
+    registry = await _trusted_registry(getattr(request.app.state, "ha_client", None))
+    if registry is not None and not _has_satellite(registry, device_id):
+        raise HTTPException(status_code=404, detail=f"Device {device_id} has no Assist satellite entity")
+    entity_index = getattr(request.app.state, "entity_index", None)
+    if profile.preferred_player is not None:
+        await _require_indexed_player(entity_index, "preferred_player", profile.preferred_player)
+    if profile.linked_player is not None:
+        await _require_indexed_player(entity_index, "linked_player", profile.linked_player)
+        if registry is not None and registry.device_ids.get(profile.linked_player) == device_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"linked_player {profile.linked_player} is already a player of this device",
+            )
+    stored = await SatelliteProfileRepository.save(device_id, profile)
+    logger.info("Satellite profile for device %s saved: %s", device_id, stored.model_dump_json(exclude_none=True))
+    return {"device_id": device_id, "profile": _profile_payload(stored)}
 
 
 async def _unlinked_players(
-    ha_client: Any, registry: EntityRegistryInfo, entries: dict[str, Any], satellite_devices: set[str]
+    ha_client: Any,
+    registry: EntityRegistryInfo,
+    entries: dict[str, Any],
+    satellite_devices: set[str],
+    manually_linked: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Music Assistant players the registry parse could not link, minus those on a satellite device."""
+    """Music Assistant players the registry parse could not link.
+
+    Excludes players on a satellite device and players a listed satellite's
+    profile links manually (``linked_player``).
+    """
+    linked = manually_linked or set()
     issues = {
         eid: issue
         for eid, issue in registry.media_player_link_issues.items()
-        if eid not in registry.hidden_ids and registry.device_ids.get(eid) not in satellite_devices
+        if eid not in registry.hidden_ids
+        and eid not in linked
+        and registry.device_ids.get(eid) not in satellite_devices
     }
     if not issues:
         return []

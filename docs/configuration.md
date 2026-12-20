@@ -450,6 +450,15 @@ not agents.
 |-----|---------|------|-------------|
 | `media.stream_prefer_cast` | `true` | bool | Send camera pictures, videos, images and HLS streams requested on a player that is not a Google Cast entity to the one visible Cast entity of the same device (same manufacturer, model and device name). Audio and music are never redirected. `false` always streams to the named player. Seeded on startup; not on the dashboard Settings page. See [User Guide](user-guide.md#camera-on-a-tv-or-screen). |
 
+## Per-Satellite Settings
+
+Settings for one Assist satellite are stored in the `satellite_profiles` table, one JSON profile per Home Assistant device ID, not in the `settings` table. They are edited on the dashboard **Satellites** page or via `PUT /api/admin/satellites/{device_id}/profile` ([API Reference](api-reference.md#admin----satellites)); a profile with every field unset is deleted. Changes apply to the next request without a restart.
+
+| Field | Default | Type | Description |
+|-------|---------|------|-------------|
+| `preferred_player` | unset | `media_player` entity ID | Player the media and music agents mark as `preferred for music` for requests from this satellite. Only used when the agent may see the player; a named destination in the request still takes precedence. See [User Guide](user-guide.md#satellites). |
+| `linked_player` | unset | `media_player` entity ID | Player that plays through this satellite's speaker, typically its Music Assistant player when no automatic link exists. The agents treat it as linked to the listening device and as one playback with the device's own player. Must not be a player of the same device. |
+
 ## Custom Agents
 
 Custom agents are stored in the `custom_agents` table and registered at

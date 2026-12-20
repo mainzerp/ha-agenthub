@@ -170,7 +170,47 @@
                     </div>
                 </div>
 
-                <!-- Per-satellite settings area: a later step adds an edit form here (a .sat-section with its own header and actions). -->
+                <div class="sat-section">
+                    <div class="metric-label">Settings</div>
+                    <div class="form-group">
+                        <label class="form-label" :for="'sat-pref-player-' + sat.device_id">Preferred music player</label>
+                        <select class="form-select sat-settings-select" :id="'sat-pref-player-' + sat.device_id"
+                                :disabled="isSaving(sat)" @change="setDraft(sat, 'preferred_player', $event.target.value)">
+                            <option value="" :selected="draftValue(sat, 'preferred_player') === ''">No preference</option>
+                            <template x-if="draftValue(sat, 'preferred_player') !== '' && !findPlayer(draftValue(sat, 'preferred_player'))">
+                                <option :value="draftValue(sat, 'preferred_player')" selected x-text="'Unknown player (' + draftValue(sat, 'preferred_player') + ')'"></option>
+                            </template>
+                            <template x-for="p in mediaPlayers" :key="p.entity_id">
+                                <option :value="p.entity_id" :selected="draftValue(sat, 'preferred_player') === p.entity_id" x-text="playerOptionLabel(p)"></option>
+                            </template>
+                        </select>
+                        <div class="form-hint">Playback started from this satellite without a named destination prefers this player. The assistant still decides.</div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" :for="'sat-linked-player-' + sat.device_id">Linked player</label>
+                        <select class="form-select sat-settings-select" :id="'sat-linked-player-' + sat.device_id"
+                                :disabled="isSaving(sat)" @change="setDraft(sat, 'linked_player', $event.target.value)">
+                            <option value="" :selected="draftValue(sat, 'linked_player') === ''">None</option>
+                            <template x-if="draftValue(sat, 'linked_player') !== '' && !findPlayer(draftValue(sat, 'linked_player'))">
+                                <option :value="draftValue(sat, 'linked_player')" selected x-text="'Unknown player (' + draftValue(sat, 'linked_player') + ')'"></option>
+                            </template>
+                            <template x-for="p in mediaPlayers" :key="p.entity_id">
+                                <option :value="p.entity_id" :selected="draftValue(sat, 'linked_player') === p.entity_id" x-text="playerOptionLabel(p)"></option>
+                            </template>
+                        </select>
+                        <div class="form-hint">A player that plays through this device's speaker, for example its Music Assistant player, when it is not linked automatically. The assistant then treats it and the device's own player as one playback.</div>
+                    </div>
+                    <div class="sat-settings-row">
+                        <button type="button" class="btn btn-sm btn-primary" :disabled="!isDirty(sat) || isSaving(sat)"
+                                @click="saveProfile(sat)" x-text="isSaving(sat) ? 'Saving...' : 'Save'">Save</button>
+                    </div>
+                    <template x-for="w in visibilityWarnings(sat)" :key="w">
+                        <div class="alert alert-warning mt-sm mb-0" role="status" x-text="w"></div>
+                    </template>
+                    <div x-show="feedbackFor(sat)" x-cloak class="alert mt-sm mb-0" role="status"
+                         :class="feedbackFor(sat) && feedbackFor(sat).type === 'error' ? 'alert-error' : 'alert-success'"
+                         x-text="feedbackFor(sat) ? feedbackFor(sat).text : ''"></div>
+                </div>
             </div>
         </template>
     </div>
@@ -213,11 +253,49 @@
             </tbody>
         </table>
     </div>
+
+    <!-- Stored profiles whose device is no longer a satellite -->
+    <div x-show="orphaned.length > 0" x-cloak>
+        <div class="section-header mt-2xl">
+            <h2 class="section-title mt-0 mb-0">Profiles for removed devices</h2>
+            <span class="text-muted" x-text="orphaned.length + ' profile(s)'"></span>
+        </div>
+        <p class="text-muted mb-md">
+            These settings belong to devices that are no longer Home Assistant satellites. Remove them to clean up.
+        </p>
+        <div x-show="orphanError" x-cloak class="alert alert-error mb-md" role="alert" x-text="orphanError"></div>
+        <div class="table-container">
+            <table class="data-table data-table--stack">
+                <thead>
+                    <tr>
+                        <th>Device</th>
+                        <th>Preferred player</th>
+                        <th>Linked player</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="o in orphaned" :key="o.device_id">
+                        <tr>
+                            <td class="text-mono" data-label="Device" x-text="o.device_id"></td>
+                            <td data-label="Preferred player" x-text="orphanPlayerLabel(o, 'preferred_player')"></td>
+                            <td data-label="Linked player" x-text="orphanPlayerLabel(o, 'linked_player')"></td>
+                            <td data-label="Action">
+                                <button type="button" class="btn btn-sm btn-secondary" :disabled="isOrphanBusy(o)"
+                                        @click="removeOrphan(o)" x-text="isOrphanBusy(o) ? 'Removing...' : 'Remove'">Remove</button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 <script>
 function satellitesPage() {
     var POLL_MS = 30000;
+    var PROFILE_FIELDS = ['preferred_player', 'linked_player'];
     var UNLINKED_REASONS = {
         source_hidden: 'Source player is hidden or disabled in Home Assistant',
         source_not_registered: 'Source player is not in the entity registry',
@@ -228,6 +306,13 @@ function satellitesPage() {
     return {
         satellites: [],
         unlinked: [],
+        mediaPlayers: [],
+        orphaned: [],
+        drafts: {},
+        savingIds: {},
+        feedback: {},
+        orphanBusy: {},
+        orphanError: '',
         registryLoaded: true,
         loaded: false,
         refreshing: false,
@@ -271,6 +356,9 @@ function satellitesPage() {
                 this.satellites = Array.isArray(data.satellites) ? data.satellites : [];
                 this.unlinked = Array.isArray(data.unlinked_music_assistant_players)
                     ? data.unlinked_music_assistant_players : [];
+                this.mediaPlayers = Array.isArray(data.media_players) ? data.media_players : [];
+                this.orphaned = Array.isArray(data.orphaned_profiles) ? data.orphaned_profiles : [];
+                this.pruneDrafts();
                 this.registryLoaded = data.registry_loaded !== false;
                 this.error = null;
                 this.loaded = true;
@@ -283,6 +371,164 @@ function satellitesPage() {
             } finally {
                 this.lastLoadMs = Date.now();
                 this.refreshing = false;
+            }
+        },
+
+        // Saved value of one profile field; a missing key (older backend) counts as no player.
+        savedValue(sat, field) {
+            var profile = sat && sat.profile;
+            return profile && typeof profile[field] === 'string' ? profile[field] : '';
+        },
+
+        // The draft is kept per device and per field; an untouched field shows the saved value.
+        draftValue(sat, field) {
+            var draft = this.drafts[sat.device_id];
+            if (draft && Object.prototype.hasOwnProperty.call(draft, field)) return draft[field];
+            return this.savedValue(sat, field);
+        },
+
+        isDirty(sat) {
+            var self = this;
+            return PROFILE_FIELDS.some(function (f) { return self.draftValue(sat, f) !== self.savedValue(sat, f); });
+        },
+
+        isSaving(sat) {
+            return this.savingIds[sat.device_id] === true;
+        },
+
+        setDraft(sat, field, value) {
+            var next = Object.assign({}, this.drafts[sat.device_id] || {});
+            next[field] = value || '';
+            this.drafts[sat.device_id] = next;
+            delete this.feedback[sat.device_id];
+        },
+
+        // Drop draft fields that no longer differ from the saved value and drafts whose device is gone,
+        // so a refresh never overwrites an edit in progress but also never keeps a stale one.
+        pruneDrafts() {
+            var self = this;
+            var byId = {};
+            this.satellites.forEach(function (s) { byId[s.device_id] = s; });
+            Object.keys(this.drafts).forEach(function (id) {
+                var sat = byId[id];
+                if (!sat) {
+                    delete self.drafts[id];
+                    return;
+                }
+                var kept = {};
+                Object.keys(self.drafts[id]).forEach(function (field) {
+                    if (self.drafts[id][field] !== self.savedValue(sat, field)) kept[field] = self.drafts[id][field];
+                });
+                if (Object.keys(kept).length === 0) delete self.drafts[id];
+                else self.drafts[id] = kept;
+            });
+        },
+
+        findPlayer(entityId) {
+            for (var i = 0; i < this.mediaPlayers.length; i++) {
+                if (this.mediaPlayers[i].entity_id === entityId) return this.mediaPlayers[i];
+            }
+            return null;
+        },
+
+        playerOptionLabel(p) {
+            var label = p.name || p.entity_id;
+            return p.area_name ? label + ' (' + p.area_name + ')' : label;
+        },
+
+        visibilityWarnings(sat) {
+            var self = this;
+            var names = { 'music-agent': 'The music agent', 'media-agent': 'The media agent' };
+            var fields = [
+                { field: 'preferred_player', label: 'Preferred music player', effect: 'the preference' },
+                { field: 'linked_player', label: 'Linked player', effect: 'the link' }
+            ];
+            var out = [];
+            fields.forEach(function (f) {
+                var value = self.draftValue(sat, f.field);
+                var p = value ? self.findPlayer(value) : null;
+                if (!p) return;
+                Object.keys(names).forEach(function (agent) {
+                    // visible_to maps agent id to true, false or null (unknown); warn only on a confirmed false.
+                    if (self.vis(p.visible_to, agent) === false) {
+                        out.push(f.label + ': ' + names[agent] + ' cannot see this player, so ' + f.effect
+                            + ' has no effect for it.');
+                    }
+                });
+            });
+            return out;
+        },
+
+        feedbackFor(sat) {
+            return this.feedback[sat.device_id] || null;
+        },
+
+        // The endpoint replaces the whole profile, so both fields are always sent.
+        async putProfile(deviceId, preferredPlayer, linkedPlayer) {
+            return await window.dashboardApi.json(
+                '/api/admin/satellites/' + encodeURIComponent(deviceId) + '/profile',
+                {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        preferred_player: preferredPlayer || null,
+                        linked_player: linkedPlayer || null
+                    })
+                }
+            );
+        },
+
+        async saveProfile(sat) {
+            var id = sat.device_id;
+            if (this.isSaving(sat) || !this.isDirty(sat)) return;
+            var preferred = this.draftValue(sat, 'preferred_player');
+            var linked = this.draftValue(sat, 'linked_player');
+            this.savingIds[id] = true;
+            delete this.feedback[id];
+            try {
+                var data = await this.putProfile(id, preferred, linked);
+                var profile = data && data.profile
+                    ? data.profile
+                    : { preferred_player: preferred || null, linked_player: linked || null };
+                // A poll may have replaced the satellite objects while the request ran.
+                this.satellites.forEach(function (s) {
+                    if (s.device_id === id) s.profile = profile;
+                });
+                delete this.drafts[id];
+                this.feedback[id] = { type: 'success', text: 'Settings saved.' };
+            } catch (e) {
+                if (e.code === 'auth_expired') return;
+                this.feedback[id] = { type: 'error', text: 'Failed to save settings' + (e.detail ? ': ' + e.detail : '.') };
+            } finally {
+                this.savingIds[id] = false;
+            }
+        },
+
+        orphanPlayerLabel(o, field) {
+            var id = o && o.profile && o.profile[field];
+            if (!id) return field === 'linked_player' ? 'None' : 'No preference';
+            var p = this.findPlayer(id);
+            return p ? this.playerOptionLabel(p) + ' - ' + id : id;
+        },
+
+        isOrphanBusy(o) {
+            return this.orphanBusy[o.device_id] === true;
+        },
+
+        async removeOrphan(o) {
+            var id = o.device_id;
+            if (this.isOrphanBusy(o)) return;
+            this.orphanBusy[id] = true;
+            this.orphanError = '';
+            try {
+                await this.putProfile(id, null, null);
+                this.orphaned = this.orphaned.filter(function (x) { return x.device_id !== id; });
+                await this.load();
+            } catch (e) {
+                if (e.code === 'auth_expired') return;
+                this.orphanError = 'Failed to remove profile' + (e.detail ? ': ' + e.detail : '.');
+            } finally {
+                this.orphanBusy[id] = false;
             }
         },
 
@@ -361,6 +607,11 @@ function satellitesPage() {
                     ? 'Music Assistant, linked to ' + p.source_entity_id
                     : 'Music Assistant';
             }
+            if (p.relation === 'linked') {
+                return p.source_entity_id
+                    ? 'Linked in settings, linked to ' + p.source_entity_id
+                    : 'Linked in settings';
+            }
             if (p.relation === 'room') return 'In this room';
             return p.relation || '-';
         },
@@ -408,5 +659,20 @@ function satellitesPage() {
         }
     };
 }
+</script>
+<script>
+// The fallback banner is visible until Alpine starts; it reappears only when Alpine never loads.
+(function () {
+    var banner = document.getElementById('satellites-alpine-warning');
+    if (!banner) return;
+    document.addEventListener('alpine:init', function () {
+        banner.style.display = 'none';
+    });
+    window.setTimeout(function () {
+        if (!window.Alpine) {
+            banner.style.display = 'block';
+        }
+    }, 3200);
+})();
 </script>
 {% endblock %}

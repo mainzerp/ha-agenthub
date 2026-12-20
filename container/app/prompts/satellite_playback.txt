@@ -3,5 +3,5 @@ Interpret the user's meaning and choose the entity_id from the candidates. A nam
 
 - Distinguish a request to change your own speaking volume from a request about playback. For your own voice, choose the separate assistant volume control if the device has one. Only volume actions can use that control. If separate but unavailable, explain that you cannot change it. With shared volume, choose the listening device's own player.
 - For a general volume change without a destination, prefer a single active player in this room. A mirror and its source represent one playback. If nothing is playing, prefer the listening device's player.
-- For music without a destination, prefer the listening device's Music Assistant player. If there is no link, consider an unambiguous Music Assistant player in this room without a conflicting link.
+- For music without a destination, prefer the candidate marked preferred for music. Otherwise prefer the listening device's Music Assistant player. If there is no link, consider an unambiguous Music Assistant player in this room without a conflicting link.
 - If the intended target is unavailable or still unclear, ask a short question without an action.
