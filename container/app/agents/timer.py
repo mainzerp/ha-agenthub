@@ -12,7 +12,7 @@ from app.models.agent import AgentCard, AgentErrorCode, DispatchTask, TaskResult
 @agent(
     agent_id="timer-agent",
     name="Timer Agent",
-    description="Manages timers, alarms, reminders, and scheduled actions. Start, cancel, pause, resume, snooze timers. Sets alarms, schedules delayed actions and sleep timers. Reports timer status and remaining time.",
+    description="Manages timers, alarms, reminders, and scheduled actions. Start, cancel, pause, resume, snooze and silence ringing timers. Sets alarms, schedules delayed actions and sleep timers. Reports timer status and remaining time.",
     skills=[
         "timer_set",
         "timer_cancel",
@@ -32,8 +32,8 @@ from app.models.agent import AgentCard, AgentErrorCode, DispatchTask, TaskResult
     # AgentHub-internal and the agent never acts on a helper, so helpers
     # must not be offered to the LLM as action candidates.
     allowed_domains=frozenset({"timer", "input_boolean"}),
-    # Timers and alarms are AgentHub-internal logical labels: no action
-    # needs a recalled entity candidate (recall is empty on default installs).
+    # Timer labels come from the user. Device-linked controls are resolved
+    # separately from recalled entity candidates.
     entity_actions=ENTITY_ACTIONS,
     entity_free_actions=ENTITY_FREE_ACTIONS,
     db_gated=True,
@@ -83,17 +83,23 @@ class TimerAgent(ActionableAgent):
                     },
                 }
 
-            if resolved_target is not None:
-                device_id = resolved_target.device_id
-                area_id = resolved_target.area_id
-                metadata["satellite_targeting"] = {
-                    "explicit_name": explicit_target_name,
-                    "status": "resolved",
-                    "entity_id": resolved_target.entity_id,
-                    "device_id": resolved_target.device_id,
-                    "area_id": resolved_target.area_id,
-                    "area_name": resolved_target.area_name,
+            if resolved_target is None or not resolved_target.device_id:
+                return {
+                    "success": False,
+                    "speech": "Which satellite should I use? I could not identify that device.",
+                    "voice_followup": True,
+                    "metadata": {"status": "needs_target"},
                 }
+            device_id = resolved_target.device_id
+            area_id = resolved_target.area_id
+            metadata["satellite_targeting"] = {
+                "explicit_name": explicit_target_name,
+                "status": "resolved",
+                "entity_id": resolved_target.entity_id,
+                "device_id": device_id,
+                "area_id": area_id,
+                "area_name": resolved_target.area_name,
+            }
 
         result = await execute_timer_action(
             action,
@@ -133,7 +139,7 @@ class TimerAgent(ActionableAgent):
         return AgentCard(
             agent_id="timer-agent",
             name="Timer Agent",
-            description="Manages timers, alarms, reminders, and scheduled actions. Start, cancel, pause, resume, snooze timers. Sets alarms, schedules delayed actions and sleep timers. Reports timer status and remaining time.",
+            description="Manages timers, alarms, reminders, and scheduled actions. Start, cancel, pause, resume, snooze and silence ringing timers. Sets alarms, schedules delayed actions and sleep timers. Reports timer status and remaining time.",
             skills=[
                 "timer_set",
                 "timer_cancel",

@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.agents.action_executor import build_verified_speech, call_service_with_verification
@@ -52,6 +52,7 @@ APPROVAL_TOMBSTONE_TTL_SECONDS = 3600.0
 APPROVAL_PROMPT_NAME = "approval_confirm"
 _CLASSIFY_TIMEOUT_SEC = 10.0
 
+SUPERSEDED_SPEECH = "That confirmation is no longer pending."
 EXPIRED_SPEECH = "That request expired, nothing was done."
 EXPIRED_DECLINE_SPEECH = "OK, nothing was done."
 UNCLEAR_FINAL_SPEECH = "I did not get a clear yes, so nothing was done."
@@ -298,7 +299,9 @@ async def classify_approval_answer(
     return parse_decision(response if isinstance(response, str) else None)
 
 
-async def _execute_approved(orch: Any, approval: PendingApproval) -> tuple[list[str], list[ActionExecuted]]:
+async def _execute_approved(
+    orch: Any, approval: PendingApproval, span_collector: Any = None
+) -> tuple[list[str], list[ActionExecuted]]:
     """Run exactly the approved calls; each target's visibility is rechecked first."""
     from app.agents.executor_state_check import failure_speech
     from app.entity.visibility import entity_is_visible
@@ -325,16 +328,24 @@ async def _execute_approved(orch: Any, approval: PendingApproval) -> tuple[list[
             logger.warning("Approved call dropped: %s is not visible to %s", action.entity_id, agent_id)
             speeches.append(f"I can no longer control {name}, so nothing was done for it.")
             continue
-        with approved_calls([(action.domain, action.service, action.entity_id)]):
-            verify = await call_service_with_verification(
-                ha_client,
-                action.domain,
-                action.service,
-                action.entity_id,
-                service_data=action.service_data or None,
-                expected_state=action.expected_state,
-            )
-        success = bool(verify.get("success"))
+        async with _optional_span(span_collector, "ha_action", agent_id=agent_id) as span:
+            with approved_calls([(action.domain, action.service, action.entity_id)]):
+                verify = await call_service_with_verification(
+                    ha_client,
+                    action.domain,
+                    action.service,
+                    action.entity_id,
+                    service_data=action.service_data or None,
+                    expected_state=action.expected_state,
+                )
+            success = bool(verify.get("success"))
+            if not verify.get("approval"):
+                span["metadata"].update(
+                    action=action.service,
+                    entity_id=action.entity_id,
+                    success=success,
+                    verify_outcome=verify.get("outcome"),
+                )
         if success:
             speeches.append(
                 build_verified_speech(
@@ -422,20 +433,32 @@ async def handle_pending_approval(
     logger.info("Approval answer conversation=%s status=%s decision=%s", conversation_id, status, decision)
 
     language = record.language or "en"
+    # Classification can overlap another reply or expiry. Claim only the exact
+    # record we classified, without yielding between the check and removal.
+    if approval_store.get_entry(conversation_id)[1] is not record:
+        return await _finish(
+            orch, task, conversation_id, user_text, SUPERSEDED_SPEECH, record.agent_id, language, span_collector
+        )
+    claimed = approval_store.pop(conversation_id)
+    if approval is not None and claimed is not approval:
+        return await _finish(
+            orch, task, conversation_id, user_text, EXPIRED_SPEECH, record.agent_id, language, span_collector
+        )
+    if decision in ("modify", "unrelated") or (tombstone is not None and decision not in ("confirm", "decline")):
+        # Preserve the question as merge context for the normal pipeline.
+        return None
+
+    from app.voice import discard_pending_speaker
+
+    orch._conversation_manager.pop_pending_question(conversation_id)
+    discard_pending_speaker(conversation_id)
     if tombstone is not None:
-        approval_store.pop(conversation_id)
-        if decision == "confirm":
-            text = EXPIRED_SPEECH
-        elif decision == "decline":
-            text = EXPIRED_DECLINE_SPEECH
-        else:
-            return None
+        text = EXPIRED_SPEECH if decision == "confirm" else EXPIRED_DECLINE_SPEECH
         return await _finish(orch, task, conversation_id, user_text, text, record.agent_id, language, span_collector)
 
     assert approval is not None
     if decision == "confirm":
-        approval_store.pop(conversation_id)
-        speeches, executed = await _execute_approved(orch, approval)
+        speeches, executed = await _execute_approved(orch, approval, span_collector)
         text = " ".join(s for s in speeches if s) or EXPIRED_DECLINE_SPEECH
         return await _finish(
             orch,
@@ -449,17 +472,11 @@ async def handle_pending_approval(
             action_executed=executed[0] if executed else None,
         )
     if decision == "decline":
-        approval_store.pop(conversation_id)
         text = decline_speech(approval.phrases)
         return await _finish(orch, task, conversation_id, user_text, text, approval.agent_id, language, span_collector)
-    if decision in ("modify", "unrelated"):
-        # A new or amended request supersedes the held calls; the pending
-        # question stays so classification can still merge an amendment.
-        approval_store.pop(conversation_id)
-        return None
     if not approval.reasked:
-        approval.reasked = True
-        approval_store.touch(conversation_id, approval)
+        reask = replace(approval, reasked=True)
+        approval_store.touch(conversation_id, reask)
         return await _finish(
             orch,
             task,
@@ -469,9 +486,8 @@ async def handle_pending_approval(
             approval.agent_id,
             language,
             span_collector,
-            followup=True,
+            reask=reask,
         )
-    approval_store.pop(conversation_id)
     return await _finish(
         orch, task, conversation_id, user_text, UNCLEAR_FINAL_SPEECH, approval.agent_id, language, span_collector
     )
@@ -488,23 +504,23 @@ async def _finish(
     span_collector: Any,
     *,
     action_executed: ActionExecuted | None = None,
-    followup: bool = False,
+    reask: PendingApproval | None = None,
 ) -> dict[str, Any]:
-    """Speak, record the turn and the trace; the answer turn consumes the pending question."""
+    """Speak and record the turn and trace without consuming a newer question."""
     from app.agents.cache_orchestrator import record_cache_lookup_skipped
     from app.agents.conversation_manager import extract_resolved_entities
     from app.agents.followup import resolve_voice_followup
     from app.agents.personalization import personalization_user_id, speaker_profile_id
-    from app.voice import discard_pending_speaker
 
     context = getattr(task, "context", None)
     source = getattr(context, "source", None)
     manager = orch._conversation_manager
-    manager.pop_pending_question(conversation_id)
-    discard_pending_speaker(conversation_id)
     speech = await orch._mediation.localize_message(text, language, span_collector=span_collector)
+    followup = reask is not None and approval_store.get_entry(conversation_id)[1] is reask
     if followup:
         manager.set_pending_question(conversation_id, speech, agent_id)
+    elif reask is not None:
+        speech = await orch._mediation.localize_message(SUPERSEDED_SPEECH, language, span_collector=span_collector)
     voice_followup = await resolve_voice_followup(followup, source, span_collector=span_collector)
     # The approval answer is judged before any cache lookup: trace it as skipped.
     await record_cache_lookup_skipped(span_collector, "pending_approval")

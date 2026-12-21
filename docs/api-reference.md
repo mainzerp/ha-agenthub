@@ -1592,6 +1592,14 @@ column, `User`, holds `user_name`.
 
 Get all spans for a specific trace (for Gantt visualization).
 
+The origin fields `device_id`, `device_name`, `area_id` and `area_name` are
+nullable. `action_targets` lists resolved Home Assistant targets in span order,
+including repeated attempts. Each item contains `entity_id`, nullable `action`,
+and `success` (boolean or `null` for missing, unverified or in-progress results).
+`noop: true` marks an already satisfied request. Success describes the executor
+or cache replay result. The list is empty when no target was recorded, including
+older live traces with only an input label.
+
 Identity fields (top level, all nullable):
 
 - `user_id` -- the request's Home Assistant user id (root span attribute).

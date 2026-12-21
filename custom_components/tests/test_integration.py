@@ -2170,6 +2170,63 @@ class TestDeltaStreaming(_WsStreamTestBase):
     done frame terminates the stream, and every path returns in-turn."""
 
     @pytest.mark.asyncio
+    async def test_same_request_on_two_satellites_keeps_streams_independent(self):
+        entity = self._make_entity()
+        entity.hass.async_create_task = asyncio.create_task
+        entity._process_via_rest = AsyncMock()
+        kitchen = self._make_user_input(device_id="kitchen")
+        office = self._make_user_input(device_id="office")
+        kitchen.text = office.text = "Turn on the light."
+        kitchen_log = _SessionChatLog("c1")
+        office_log = _SessionChatLog("c1")
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        async def receive_kitchen_frame():
+            if slow_ws.receive.await_count == 1:
+                return self._text_frame({"token": "Which "})
+            waiting.set()
+            await release.wait()
+            return self._text_frame(
+                {"token": "kitchen light?", "voice_followup": True, "done": True}
+            )
+
+        slow_ws = self._make_ws(AsyncMock(side_effect=receive_kitchen_frame))
+        done = self._text_frame({"token": "Office on.", "done": True})
+        fast_ws = self._make_ws(AsyncMock(return_value=done))
+        entity._session = MagicMock(closed=False)
+        entity._session.ws_connect = AsyncMock(side_effect=[slow_ws, fast_ws])
+
+        slow = asyncio.create_task(entity._async_handle_message(kitchen, kitchen_log))
+        try:
+            await asyncio.wait_for(waiting.wait(), 2)
+            fast_result = await asyncio.wait_for(
+                entity._async_handle_message(office, office_log), 2
+            )
+            assert not slow.done()
+            assert kitchen_log.deltas == [{"role": "assistant"}, {"content": "Which "}]
+        finally:
+            release.set()
+            slow_result = await asyncio.wait_for(slow, 2)
+
+        for ws, device, log, result, text in (
+            (slow_ws, "kitchen", kitchen_log, slow_result, "Which kitchen light?"),
+            (fast_ws, "office", office_log, fast_result, "Office on."),
+        ):
+            ws.send_json.assert_awaited_once()
+            payload = ws.send_json.call_args.args[0]
+            assert payload["device_id"] == device
+            assert payload["conversation_id"] == result.conversation_id == "c1"
+            assert "".join(delta.get("content", "") for delta in log.deltas) == text
+            assert not log.added_content
+            result.response.async_set_speech.assert_called_once_with(text)
+        assert slow_result.continue_conversation is True
+        assert fast_result.continue_conversation is False
+        entity._process_via_rest.assert_not_awaited()
+        assert not entity._inflight_bridge
+        assert not entity._bridge_tasks
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "busy_lock", [True, False], ids=["send-lock", "spare-close"]
     )

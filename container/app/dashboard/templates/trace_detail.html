@@ -53,18 +53,6 @@
                     </div>
                     <div><span class="text-muted text-xs">Selected agent</span><br><span class="text-sm" x-text="traceDetail.routing?.all_agents || traceDetail.routing?.selected_agent || 'Not recorded'"></span></div>
                     <div><span class="text-muted text-xs">Routing source</span><br><span class="text-sm" x-text="routingSource()"></span></div>
-                    <div x-show="traceDetail.device_name || traceDetail.device_id">
-                        <span class="text-muted text-xs">Satellite</span><br>
-                        <span class="text-mono text-sm"
-                              :title="traceDetail.device_id || ''"
-                              x-text="traceDetail.device_name || traceDetail.device_id || '-'"></span>
-                    </div>
-                    <div x-show="traceDetail.area_name || traceDetail.area_id">
-                        <span class="text-muted text-xs">Area</span><br>
-                        <span class="text-mono text-sm"
-                              :title="traceDetail.area_id || ''"
-                              x-text="traceDetail.area_name || traceDetail.area_id || '-'"></span>
-                    </div>
                     <div x-show="hasIdentity()" class="trace-identity">
                         <span class="text-muted text-xs">Identity</span><br>
                         <span class="trace-identity-name">
@@ -111,6 +99,28 @@
                                 <button class="btn btn-sm btn-primary" @click="saveLabel()">Save</button>
                                 <button class="btn btn-sm btn-secondary" @click="editingLabel = false">Cancel</button>
                             </span>
+                        </template>
+                    </div>
+                </div>
+                <div class="flex-center gap-lg flex-wrap mt-md" role="group" aria-label="Request origin and action targets"
+                     x-show="originDevice || originArea || actionTargets.length">
+                    <div>
+                        <span class="text-muted text-xs">Origin device</span><br>
+                        <span class="text-mono text-sm" :title="traceDetail.device_id || ''" x-text="originDevice || 'Not recorded'"></span>
+                    </div>
+                    <div>
+                        <span class="text-muted text-xs">Origin area</span><br>
+                        <span class="text-mono text-sm" :title="traceDetail.area_id || ''" x-text="originArea || 'Not recorded'"></span>
+                    </div>
+                    <div>
+                        <span class="text-muted text-xs">Action targets</span>
+                        <div class="text-sm" x-show="!actionTargets.length">None recorded</div>
+                        <template x-for="(target, index) in actionTargets" :key="index">
+                            <div class="flex-center gap-sm flex-wrap">
+                                <code class="text-sm" x-text="target.entity_id"></code>
+                                <span class="text-mono text-xs" x-show="target.action" x-text="target.action"></span>
+                                <span class="badge text-2xs" :class="target.badge" x-text="target.result"></span>
+                            </div>
                         </template>
                     </div>
                 </div>
@@ -463,6 +473,22 @@ function traceDetailPage() {
                 this.copyFallback = value;
                 this.copyStatus = 'Select the ID below to copy.';
             }
+        },
+        get originDevice() {
+            return this.traceDetail?.device_name || this.traceDetail?.device_id;
+        },
+        get originArea() {
+            return this.traceDetail?.area_name || this.traceDetail?.area_id;
+        },
+        get actionTargets() {
+            const targets = this.traceDetail?.action_targets;
+            if (!Array.isArray(targets)) return [];
+            return targets.map(({entity_id, action, success, noop}) => {
+                if (success === false) return {entity_id, action, result: 'Failed', badge: 'badge-red'};
+                if (noop === true) return {entity_id, action, result: 'Already set', badge: 'badge-blue'};
+                if (success === true) return {entity_id, action, result: 'Succeeded', badge: 'badge-green'};
+                return {entity_id, action, result: 'Outcome unknown', badge: 'badge-muted'};
+            });
         },
         hasIdentity() {
             const d = this.traceDetail || {};

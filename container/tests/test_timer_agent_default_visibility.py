@@ -96,7 +96,7 @@ async def test_migration_adds_both_rules_to_old_default_rules(tmp_path: Path) ->
 
     await _upgrade(path)
 
-    assert set(await _timer_rules(path)) == _OLD_TIMER_DEFAULTS | _RESTORED
+    assert set(await _timer_rules(path)) == _OLD_TIMER_DEFAULTS | _RESTORED | {("domain_include", "timer_list")}
 
 
 async def test_migration_leaves_timer_agent_without_include_rules_unchanged(tmp_path: Path) -> None:
@@ -130,11 +130,34 @@ async def test_migration_respects_admin_domain_exclude(tmp_path: Path) -> None:
     assert set(await _timer_rules(path)) == rules | {("domain_include", "input_datetime")}
 
 
+@pytest.mark.parametrize(
+    "rules",
+    [
+        set(),
+        {("domain_include", "assist_satellite")},
+        _OLD_TIMER_DEFAULTS | _RESTORED | {("entity_include", "button.kitchen_stop")},
+        _OLD_TIMER_DEFAULTS | _RESTORED | {("domain_exclude", "timer_list")},
+    ],
+)
+async def test_startup_preserves_custom_visibility_on_upgrade_and_restart(tmp_path: Path, rules: set) -> None:
+    path = tmp_path / "custom.db"
+    await _db_at_version_45(path, rules)
+    db = await aiosqlite.connect(str(path))
+    try:
+        await db.execute("INSERT INTO schema_version (version) VALUES (59)")
+        await db.commit()
+    finally:
+        await shutdown_aiosqlite(db)
+    await _fresh_install(path)
+    await _fresh_install(path)
+    assert set(await _timer_rules(path)) == rules
+
+
 async def test_fresh_install_has_both_rules(tmp_path: Path) -> None:
     path = tmp_path / "fresh.db"
     await _fresh_install(path)
 
-    assert set(await _timer_rules(path)) == _OLD_TIMER_DEFAULTS | _RESTORED
+    assert set(await _timer_rules(path)) == _OLD_TIMER_DEFAULTS | _RESTORED | {("domain_include", "timer_list")}
 
 
 async def test_fresh_and_migrated_install_are_identical_and_free_of_duplicates(tmp_path: Path) -> None:
@@ -173,6 +196,9 @@ async def default_rules_db(db_repository: Path) -> Path:
 async def test_default_rules_hide_unrelated_domains(default_rules_db: Path) -> None:
     assert await entity_is_visible("timer-agent", "input_datetime.wake_up", None) is True
     assert await entity_is_visible("timer-agent", "assist_satellite.kitchen", None) is True
+    assert await entity_is_visible("timer-agent", "timer_list.kitchen", None) is True
+    assert await entity_is_visible("timer-agent", "button.stop_ringing", None) is False
+    assert await entity_is_visible("timer-agent", "binary_sensor.timer_ringing", None) is False
     assert await entity_is_visible("timer-agent", "light.kitchen", None) is False
 
 

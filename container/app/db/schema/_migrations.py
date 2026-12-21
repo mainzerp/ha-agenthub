@@ -1271,6 +1271,22 @@ async def _migrate_to_59(db: aiosqlite.Connection) -> None:
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (59)")
 
 
+async def _migrate_to_60(db: aiosqlite.Connection) -> None:
+    # Add satellite timer lists only to the exact previous factory allowlist.
+    # An empty rule set is unrestricted and must also remain untouched.
+    cursor = await db.execute(
+        "SELECT rule_type, rule_value FROM entity_visibility_rules WHERE agent_id = 'timer-agent'"
+    )
+    previous_defaults = {"persistent_notification", "media_player", "input_datetime", "assist_satellite"}
+    rules = {(row[0], row[1]) for row in await cursor.fetchall()}
+    if rules == {("domain_include", domain) for domain in previous_defaults}:
+        await db.execute(
+            "INSERT OR IGNORE INTO entity_visibility_rules (agent_id, rule_type, rule_value) "
+            "VALUES ('timer-agent', 'domain_include', 'timer_list')"
+        )
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (60)")
+
+
 # Ordered registry of (version, migration_callable). Each migration records
 # its own version marker. Applied in ascending order for versions greater
 # than the current schema version.
@@ -1333,6 +1349,7 @@ MIGRATIONS: list[tuple[int, Callable[[aiosqlite.Connection], Awaitable[None]]]] 
     (57, _migrate_to_57),
     (58, _migrate_to_58),
     (59, _migrate_to_59),
+    (60, _migrate_to_60),
 ]
 
 

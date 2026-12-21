@@ -6,10 +6,6 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
-- Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
-  Route each timer to one owner. Check native HA timer support first.
-  Verify two named countdowns, pause, extend and stop on the intended Show,
-  with one alert per expiry and scheduled reminders still working.
 - Satellites 4/7 — Announcements and intercom · priority: P1 · area: voice
   Deliver messages, Drop In and questions to permitted rooms. Next, check
   supported actions. Verify refusal in quiet rooms and answers at the origin.
@@ -90,7 +86,24 @@ Live pipeline in board format — headings are columns, cards are
   socket cleanup. Verify on `/dashboard/satellites` with two Shows. Compare
   stream release with HA debug timestamps and check one spoken reply per
   request, including short actions after a room change. Hardware untested.
-  Next, exercise concurrent satellite turns end to end (PERF-07). [Scope](satellites.md)
+  PERF-07 simulates overlapping Shows with one conversation ID across
+  bridge, WebSocket, dispatch, cache and approval tests. Late confirmations
+  cannot execute a superseded request. On two Shows, say the same local light
+  command at once, then try a short command during a long answer. Check each
+  target and reply, and compare the two traces. Hardware verification pending.
+  PERF-10 shows the requesting device, area and recorded action targets in
+  `/dashboard/traces`. Open a local light request and a remote music request
+  from the same Show. Check the origin stays the same and each target matches
+  the actual entity. VOI-08/09 need a hardware check. After a clarification,
+  verify the requesting Show listens once without another wake word and the
+  other Shows stay idle. [Scope](satellites.md)
+- Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
+  [Native countdowns](satellites.md#3-native-timers-and-reminders) use one
+  HA list per selected device. Schema 60 extends factory visibility only.
+  Next, check the three Shows' list links and grant individual ringing
+  controls. Verify same-name timers on two Shows, display, pause, resume,
+  extend, cancel, one ring per expiry, local silence and unaffected reminders.
+  Hardware and live HA actions untested. Cross-device lists and escalation remain open.
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,

@@ -12,7 +12,7 @@ import httpx
 import pytest
 from tests.conftest import build_integration_test_app
 
-from app.api.routes.traces_api import _build_response
+from app.api.routes.traces_api import _action_targets, _build_response
 
 
 def _build_app(**kwargs):
@@ -105,6 +105,34 @@ class TestTraceFilterParity:
             assert (await client.get("/api/admin/traces", params={"to": "2026-09-17 12:00:01"})).json()["total"] == 1
             assert (await client.get("/api/admin/traces", params={"to": "2026-09-18"})).json()["total"] == 1
             assert (await client.get("/api/admin/traces", params={"to": "2026-09-17"})).json()["total"] == 1
+
+
+def test_action_targets_project_only_executor_results_in_order():
+    def action(**metadata):
+        return {"span_name": "ha_action", "metadata": metadata}
+
+    spans = [
+        action(entity="light.guess", success=True),  # legacy model input, even if it looks like an ID
+        action(entity_id="light.kitchen", action="turn_on", success=False),
+        action(entity_id="light.kitchen", action="turn_on", success=True, noop=True),
+        action(entity_id="light.desk", success=True, verify_outcome="unverified"),
+        action(entity_id="cover.garage", success=True, verify_outcome="in_progress"),
+        action(entity="media_player.lounge", action="media_player/volume_up", cached=True, success=True),
+        action(entity_id="lock.door", approval="pending", success=False),
+        action(entity="lock.door", cached=True, approval_blocked=True),
+        {"span_name": "approval", "metadata": {"entity_id": "lock.door", "decision": "decline"}},
+        action(entity_id="not an entity"),
+        action(entity_id="switch.fan", action={}, success="yes", service_data={"code": "never expose"}),
+    ]
+    assert _action_targets(spans) == [
+        {"entity_id": "light.kitchen", "action": "turn_on", "success": False},
+        {"entity_id": "light.kitchen", "action": "turn_on", "success": True, "noop": True},
+        {"entity_id": "light.desk", "action": None, "success": None},
+        {"entity_id": "cover.garage", "action": None, "success": None},
+        {"entity_id": "media_player.lounge", "action": "media_player/volume_up", "success": True},
+        {"entity_id": "switch.fan", "action": None, "success": None},
+    ]
+    assert _action_targets([]) == []
 
 
 @pytest.mark.asyncio

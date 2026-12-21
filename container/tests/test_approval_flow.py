@@ -8,6 +8,7 @@ approval answer is classified by the orchestrator LLM (agent id
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 import time
@@ -71,6 +72,7 @@ class _Harness:
         conversation_resumable: bool = True,
         source: str | None = None,
         user_id: str | None = None,
+        device_id: str | None = None,
     ) -> dict:
         task = IngressTask(
             description=text,
@@ -79,6 +81,7 @@ class _Harness:
                 source=source or self.source,
                 language=self.language,
                 area_id="hallway",
+                device_id=device_id,
                 user_id=user_id,
                 conversation_resumable=conversation_resumable,
             ),
@@ -135,10 +138,10 @@ async def _pipeline(tmp_path, *, source: str = "ha", settings: dict[str, str] | 
     await SettingsRepository._cache_invalidate()
 
 
-async def _ask_unlock(h: _Harness) -> dict:
+async def _ask_unlock(h: _Harness, *, device_id: str | None = None) -> dict:
     h.feed("orchestrator", "security-agent (95%): Unlock the back door")
     h.feed("security-agent", _block("unlock", "back door lock"))
-    return await h.turn("unlock the back door")
+    return await h.turn("unlock the back door", device_id=device_id)
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +177,146 @@ async def test_ask_then_yes_executes_once_under_token(tmp_path):
         assert approval_store.get_entry(CONV)[0] == "none"
         assert not h.handles.orchestrator._conversation_manager.has_pending_question(CONV)
         assert not is_call_approved("lock", "unlock", "lock.back_door")
+
+
+@asynccontextmanager
+async def _delayed_confirmation(h):
+    """Keep the first classifier result in flight while a second turn runs."""
+    from app.agents.approval import classify_approval_answer
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def classify(*args, **kwargs):
+        decision = await classify_approval_answer(*args, **kwargs)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return decision
+
+    h.feed("orchestrator", CONFIRM)
+    with patch("app.agents.approval.classify_approval_answer", new=classify):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            first = group.create_task(h.turn("yes", device_id="kitchen"))
+            await started.wait()
+            try:
+                yield first
+            finally:
+                release.set()
+
+
+async def test_concurrent_yes_on_other_show_cannot_answer_or_consume_approval(tmp_path):
+    from app.agents.conversation_scope import conversation_device
+
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h, device_id="kitchen")
+        async with _delayed_confirmation(h) as kitchen:
+            h.feed("orchestrator", "general-agent (95%): Ask what the user means")
+            h.feed("general-agent", "What do you mean?")
+            other = await h.turn("yes", device_id="lounge")
+            assert other["routed_to"] == "general-agent"
+            assert h.calls == []
+            with conversation_device("kitchen"):
+                assert approval_store.get_entry(CONV)[0] == "active"
+        assert kitchen.result()["routed_to"] == "security-agent"
+        assert h.calls == [("lock", "unlock", "lock.back_door")]
+
+
+async def test_concurrent_decline_invalidates_inflight_confirmation(tmp_path):
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h, device_id="kitchen")
+        async with _delayed_confirmation(h) as first:
+            h.feed("orchestrator", DECLINE)
+            result = await h.turn("no, leave it", device_id="kitchen")
+            assert result["speech"] == "OK, I won't unlock Back Door Lock."
+        assert h.calls == []
+        assert first.result().get("action_executed") is None
+
+
+async def test_concurrent_confirmations_execute_once(tmp_path):
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h, device_id="kitchen")
+        async with _delayed_confirmation(h) as first:
+            h.feed("orchestrator", CONFIRM)
+            result = await h.turn("yes, please", device_id="kitchen")
+            assert result["action_executed"].success
+        assert h.calls == [("lock", "unlock", "lock.back_door")]
+        assert first.result()["speech"] == "That confirmation is no longer pending."
+
+
+async def test_delayed_confirmation_preserves_replacement_question(tmp_path):
+    from dataclasses import replace
+
+    from app.agents.conversation_scope import conversation_device
+
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h, device_id="kitchen")
+        manager = h.handles.orchestrator._conversation_manager
+        async with _delayed_confirmation(h) as first:
+            with conversation_device("kitchen"):
+                # A new request may be identical in value to the old one.
+                replacement = replace(approval_store.get_entry(CONV)[1])
+                approval_store.touch(CONV, replacement)
+                manager.set_pending_question(CONV, replacement.question, replacement.agent_id)
+        assert h.calls == []
+        assert first.result()["voice_followup"] is False
+        with conversation_device("kitchen"):
+            assert approval_store.get_entry(CONV)[1] is replacement
+            assert manager.has_pending_question(CONV)
+
+
+async def test_approval_expires_during_classification(tmp_path, monkeypatch):
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h, device_id="kitchen")
+        async with _delayed_confirmation(h) as first:
+            monkeypatch.setattr(approval_store, "_ttl", 0)
+        assert h.calls == []
+        assert first.result()["action_executed"] is None
+        assert first.result()["voice_followup"] is False
+
+
+async def test_delayed_reask_cannot_reopen_declined_question(tmp_path):
+    async with _pipeline(tmp_path) as h:
+        await _ask_unlock(h)
+        mediation = h.handles.orchestrator._mediation
+        localize = mediation.localize_message
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold_first_message(*args, **kwargs):
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            return await localize(*args, **kwargs)
+
+        h.feed("orchestrator", UNCLEAR)
+        h.feed("orchestrator", DECLINE)
+        with patch.object(mediation, "localize_message", new=hold_first_message):
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                unclear = group.create_task(h.turn("hmm"))
+                await started.wait()
+                assert (await h.turn("no"))["voice_followup"] is False
+                release.set()
+        assert h.calls == []
+        assert unclear.result()["voice_followup"] is False
+        assert not h.handles.orchestrator._conversation_manager.has_pending_question(CONV)
+
+
+@pytest.mark.parametrize("decision", [CONFIRM, DECLINE])
+async def test_trace_targets_include_only_executed_approvals(tmp_path, decision):
+    from app.api.routes.traces_api import _action_targets
+
+    async with _pipeline(tmp_path) as h:
+        h.feed("orchestrator", "security-agent (95%): Unlock the back door")
+        h.feed("security-agent", _block("unlock", "back door lock"))
+        request = SpanCollector("request", source="ha")
+        await h.turn("unlock the back door", span_collector=request)
+        assert _action_targets(request._spans) == []
+        answer = SpanCollector("answer", source="ha")
+        h.feed("orchestrator", decision)
+        await h.turn("yes" if decision == CONFIRM else "no", span_collector=answer)
+        expected = [{"entity_id": "lock.back_door", "action": "unlock", "success": True}]
+        assert _action_targets(answer._spans) == (expected if decision == CONFIRM else [])
 
 
 async def test_ask_then_no_declines(tmp_path):

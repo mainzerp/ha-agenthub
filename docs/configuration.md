@@ -397,12 +397,18 @@ visible to `timer-agent`. Unlabeled helpers are ignored; when helpers exist
 but none carries the label, a warning is logged once after startup.
 
 The default `timer-agent` visibility rules include the `input_datetime` and
-`assist_satellite` domains (with `persistent_notification` and
+`assist_satellite` domains (with `timer_list`, `persistent_notification` and
 `media_player`), so on a default install only the label is needed. If you
 restricted the `timer-agent` rules yourself, keep `input_datetime` (alarm
 helpers) and `assist_satellite` (announcements) allowed. `timer-agent` never
 offers `input_datetime` helpers to its LLM as action candidates; the rule
 only lets the alarm monitor ring them.
+
+For [native countdowns](user-guide.md#native-satellite-countdowns), schema 60
+adds `timer_list` only to the exact previous factory rules. Custom rules need
+visibility of the satellite and its list. To allow silencing an Echo's timer,
+include its specific Timer ringing sensor and Stop ringing button using
+`entity_include`. The defaults grant neither domain.
 
 | Key | Default | Type | Description |
 |-----|---------|------|-------------|

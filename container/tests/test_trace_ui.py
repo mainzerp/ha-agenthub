@@ -68,6 +68,39 @@ def test_trace_filter_reset_export_and_latest_request():
     )
 
 
+def test_origin_and_action_targets_show_only_recorded_outcomes():
+    run_page_script(
+        "trace_detail.html",
+        r"""
+        const assert = require('node:assert/strict');
+        const page = traceDetailPage();
+        page.traceDetail = {device_id:'show-1', area_id:'kitchen'};
+        assert.equal(page.originDevice, 'show-1');
+        assert.equal(page.originArea, 'kitchen');
+        assert.deepEqual(page.actionTargets, []);
+        Object.assign(page.traceDetail, {
+            device_name:'Counter display', area_name:'Kitchen',
+            action_targets:[
+                {entity_id:'light.lounge', action:'turn_on', success:true},
+                {entity_id:'light.lounge', action:'turn_off', success:false},
+                {entity_id:'media_player.office', action:null, success:null},
+                {entity_id:'switch.pump', action:'turn_on', success:true, noop:true},
+            ],
+        });
+        assert.equal(page.originDevice, 'Counter display');
+        assert.equal(page.originArea, 'Kitchen');
+        assert.deepEqual(page.actionTargets.map(t => [t.entity_id, t.action, t.result]), [
+            ['light.lounge', 'turn_on', 'Succeeded'],
+            ['light.lounge', 'turn_off', 'Failed'],
+            ['media_player.office', null, 'Outcome unknown'],
+            ['switch.pump', 'turn_on', 'Already set'],
+        ]);
+        page.traceDetail = {};
+        assert.ok(!page.originDevice && !page.originArea && !page.actionTargets.length);
+        """,
+    )
+
+
 def test_waterfall_hierarchy_parallel_offsets_and_missing_timing():
     run_page_script(
         "trace_detail.html",

@@ -44,6 +44,21 @@ native features without Kiosk Satellite, a resident browser or a required fork.
 
 ## 3. Native timers and reminders
 
+Feasibility check (2026-12-21). [HA timer lists](https://www.home-assistant.io/integrations/timer_list/)
+let supported ESPHome satellites manage multiple countdowns from HA 2026.12.
+[Echo Show](https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/wiki/Echo-Show.md#timers-on-screen)
+can show names, remaining time and paused state when **Timers on screen** is enabled.
+[Stopping a ring](https://github.com/Gamer92000/echo-dot-assist/blob/main/docs/wiki/Timers.md#stopping-a-ringing-timer)
+is a device operation. One stop ends all simultaneous rings on that Show.
+
+The container implements TIM-01/03/04/05/08/10 for a single selected satellite.
+TIM-02 depends on the device display setting and still needs hardware verification.
+See [timer usage](../docs/user-guide.md#native-satellite-countdowns) and the
+[HA creation response](https://www.home-assistant.io/actions/timer_list.create_timer/).
+From `container/`, run `python -m pytest -q tests/test_native_timers.py tests/test_native_timer_target.py tests/test_timer_device_scope.py tests/unit/ha_client/test_native_timer_service.py`.
+Check two Shows in one room with identical timer names and confirm that stopping
+one Show's ring leaves the other's timers and music alone.
+
 - P1 TIM-01 Support native HA Assist timers.
 - P1 TIM-02 Show native countdowns on capable displays.
 - P1 TIM-03 Support named and concurrent timers.

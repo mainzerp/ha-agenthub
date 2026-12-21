@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -317,6 +318,30 @@ def _root_span_attribute(spans: list[dict[str, Any]], key: str) -> Any | None:
         if span.get("parent_span") is None and isinstance(meta, dict) and meta.get(key):
             return meta[key]
     return None
+
+
+def _action_targets(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Project resolved action results in span order, including repeated attempts."""
+    targets = []
+    for span in spans:
+        if span.get("span_name") != "ha_action":
+            continue
+        meta = span.get("metadata")
+        if not isinstance(meta, dict) or meta.get("approval") or meta.get("approval_blocked"):
+            continue
+        # Only the replay path has always recorded an actual ID in `entity`.
+        entity_id = meta.get("entity") if meta.get("cached") is True else meta.get("entity_id")
+        if not isinstance(entity_id, str) or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entity_id):
+            continue
+        success = meta.get("success")
+        if not isinstance(success, bool) or (success and meta.get("verify_outcome") not in (None, "reached")):
+            success = None
+        action = meta.get("action")
+        target = {"entity_id": entity_id, "action": action if isinstance(action, str) else None, "success": success}
+        if meta.get("noop") is True:
+            target["noop"] = True
+        targets.append(target)
+    return targets
 
 
 def _root_span_user_id(spans: list[dict[str, Any]]) -> str | None:
@@ -804,6 +829,7 @@ async def get_trace_detail(trace_id: str):
         "user_name": summary.get("user_name"),
         "user_name_source": summary.get("user_name_source"),
         "speaker": _speaker_summary(spans),
+        "action_targets": _action_targets(spans),
         "spans": spans,
         "agent_executions": agent_executions,
         "agent_communication": agent_communication,

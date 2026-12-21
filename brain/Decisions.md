@@ -4,6 +4,29 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-21 — Give each satellite countdown one owner
+
+A lost HA response can hide a successful start. Choose the owner before
+writing and never retry with a second scheduler. Device IDs distinguish
+Shows even in one room. Keep reminder payloads with AgentHub and let HA
+own supported plain countdowns so the satellite can display and ring them.
+The dedicated stop button silences all current timer alerts on one Show,
+so keep that operation separate from cancelling a countdown.
+
+## 2026-12-21 — Derive trace targets from execution results
+
+A spoken alias can resolve to a remote player, and a pending proposal can
+be declined. Keep the resolved ID on each action span and read the targets
+when opening the trace. This preserves the selection at request time without
+querying today's registry or adding a database write to every voice turn.
+
+## 2026-12-21 — Check the pending approval again after classification
+
+A delayed confirmation could execute a simulated unlock after a concurrent
+reply had already declined it. Keep independent Shows responsive by checking
+the exact device-scoped approval when classification returns and consuming it
+before any further wait. Identical replacement requests need their own answer.
+
 ## 2026-12-21 — Release stable speech before the next provider chunk
 
 A fixed ten-character delay left a 64-character sentence at 54 characters

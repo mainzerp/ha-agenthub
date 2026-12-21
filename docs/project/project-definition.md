@@ -87,7 +87,7 @@ Current runtime notes:
 - Action-cache hits short-circuit live agent execution only when a replayable cached action exists.
 - The orchestrator can run a content agent and `send-agent` sequentially in the same turn.
 - Filler speech, rewrite, mediation, and tracing are runtime stages, not future design ideas.
-- Entity index priming, state-change updates, delayed notifications, timers (the SQLite-backed timer scheduler), alarms, and custom-agent loading run as background services around the main request path.
+- Entity index priming, state-change updates, delayed notifications, the SQLite-backed timer scheduler, alarms and custom-agent loading run as background services. The timer agent can also create and control plain countdowns through a selected satellite's Home Assistant `timer_list`.
 
 ---
 

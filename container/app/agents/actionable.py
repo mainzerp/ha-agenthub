@@ -1026,6 +1026,15 @@ class ActionableAgent(BaseAgent):
                     result, confirmation_rejected = await self._apply_confirmation(action, result, verify_records)
                     span["metadata"]["action"] = action.get("action")
                     span["metadata"]["entity"] = action.get("entity")
+                    # The model's entity can be a room or a free-form alias. Only
+                    # the executor knows the resolved target, including remote players.
+                    command = result.get("executed_command")
+                    target = command.get("entity_id") if isinstance(command, dict) else None
+                    target = target or result.get("entity_id")
+                    if isinstance(target, str) and target and not result.get("approval"):
+                        span["metadata"]["entity_id"] = target
+                        if result.get("noop"):
+                            span["metadata"]["noop"] = True
                     span["metadata"]["success"] = result.get("success")
                     span["metadata"]["action_params"] = redact_sensitive_values(
                         {k: v for k, v in action.items() if k not in ("action", "entity", "confirmation")}

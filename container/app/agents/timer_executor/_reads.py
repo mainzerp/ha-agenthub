@@ -21,19 +21,25 @@ async def _handle_read_action(
     area_id: str | None = None,
     timezone: str | None = None,
     parameters: dict[str, Any] | None = None,
+    device_id: str | None = None,
 ) -> dict:
     if action_name == "query_timer":
         return await _query_timer(
-            entity_query, area_id=area_id, set_seconds=_helpers._timer_duration_selector(parameters)
+            entity_query,
+            area_id=area_id,
+            device_id=device_id,
+            set_seconds=_helpers._timer_duration_selector(parameters),
         )
     if action_name == "list_timers":
-        return await _list_timers(area_id=area_id)
+        return await _list_timers(area_id=area_id, device_id=device_id)
     if action_name == "list_alarms":
         return await _list_alarms(area_id=area_id, timezone=timezone)
     return {"success": False, "entity_id": "", "new_state": None, "speech": f"Unknown read action: {action_name}"}
 
 
-async def _query_timer(entity_query: str, *, area_id: str | None = None, set_seconds: int | None = None) -> dict:
+async def _query_timer(
+    entity_query: str, *, area_id: str | None = None, set_seconds: int | None = None, device_id: str | None = None
+) -> dict:
     scheduler = _helpers._get_scheduler()
     if scheduler is None:
         return {
@@ -47,6 +53,7 @@ async def _query_timer(entity_query: str, *, area_id: str | None = None, set_sec
         scheduler,
         entity_query,
         area_id=area_id,
+        device_id=device_id,
         kinds=_helpers.TIMER_KINDS,
         unnamed_kinds=_helpers.COUNTDOWN_KINDS,
         kind_word="timer",
@@ -99,9 +106,13 @@ async def _list_scoped(
     area_id: str | None,
     kinds: frozenset[str],
     states: frozenset[str] | None = None,
+    device_id: str | None = None,
 ) -> list[dict]:
-    """List rows of ``kinds`` in the origin room, falling back to every room."""
+    """List one device exclusively, otherwise prefer the origin room and fall back to all rooms."""
     extra = {"states": set(states)} if states else {}
+    if device_id is not None:
+        rows = await scheduler.list(area=None, kinds=set(kinds), **extra)
+        return [r for r in rows if r.get("origin_device_id") == device_id]
     if area_id is not None:
         rows = await scheduler.list(area=area_id, kinds=set(kinds), **extra)
         if rows:
@@ -109,7 +120,7 @@ async def _list_scoped(
     return await scheduler.list(area=None, kinds=set(kinds), **extra)
 
 
-async def _list_timers(*, area_id: str | None = None) -> dict:
+async def _list_timers(*, area_id: str | None = None, device_id: str | None = None) -> dict:
     scheduler = _helpers._get_scheduler()
     if scheduler is None:
         return {
@@ -119,9 +130,9 @@ async def _list_timers(*, area_id: str | None = None) -> dict:
             "speech": "No timers are currently running.",
             "cacheable": False,
         }
-    # Room-scoped first; timers set from chat or another room are listed when
-    # the origin room has none. Alarms are listed by list_alarms.
-    rows = await _list_scoped(scheduler, area_id=area_id, kinds=_helpers.TIMER_KINDS, states=_LISTED_STATES)
+    rows = await _list_scoped(
+        scheduler, area_id=area_id, device_id=device_id, kinds=_helpers.TIMER_KINDS, states=_LISTED_STATES
+    )
     if not rows:
         return {
             "success": True,

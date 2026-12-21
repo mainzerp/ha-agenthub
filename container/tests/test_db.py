@@ -2067,10 +2067,10 @@ class TestCacheValidatorAuditRepository:
 
 
 class TestSatelliteProfilesSchema:
-    async def test_latest_schema_version_is_59(self):
+    async def test_latest_schema_version_is_60(self):
         from app.db.schema._migrations import LATEST_SCHEMA_VERSION
 
-        assert LATEST_SCHEMA_VERSION == 59
+        assert LATEST_SCHEMA_VERSION == 60
 
     async def test_migration_59_creates_table_and_can_run_twice(self):
         from app.db.schema._migrations import _migrate_to_59
@@ -2087,6 +2087,7 @@ class TestSatelliteProfilesSchema:
 
     async def test_fresh_install_and_migrations_agree(self, tmp_path):
         from app.db.schema import _create_indexes, _create_tables, _run_migrations, _seed_defaults
+        from app.db.schema._migrations import LATEST_SCHEMA_VERSION
         from tests.helpers import shutdown_aiosqlite
 
         db = await aiosqlite.connect(str(tmp_path / "fresh.db"))
@@ -2097,7 +2098,7 @@ class TestSatelliteProfilesSchema:
             await _run_migrations(db)
             await db.commit()
             cursor = await db.execute("SELECT MAX(version) FROM schema_version")
-            assert (await cursor.fetchone())[0] == 59
+            assert (await cursor.fetchone())[0] == LATEST_SCHEMA_VERSION
             cursor = await db.execute("PRAGMA table_info(satellite_profiles)")
             columns = [(row[1], row[2], row[3], row[5]) for row in await cursor.fetchall()]
         finally:

@@ -1,19 +1,4 @@
-"""Timer-specific action execution.
-
-In 0.26.0 the HA ``timer.*`` helper-pool model was removed entirely.
-All timer-shaped actions route to the AgentHub-managed
-``TimerScheduler`` (``app.agents.timer_scheduler``).
-
-This module retains:
-- read-only handlers (``query_timer``, ``list_timers`` against the
-    scheduler; ``list_alarms`` against internal scheduler alarms)
-- ``set_datetime`` (internal scheduler-backed alarm create)
-- ``cancel_alarm`` (internal scheduler-backed alarm cancel)
-
-All HA ``timer.*`` service calls, the ``_TimerPool`` class, the
-``_find_idle_timer`` allocator, the ``on_timer_finished`` WebSocket
-handler, and the expired-timer tracking deque are deleted.
-"""
+"""Dispatch countdowns to device timer lists or the AgentHub scheduler."""
 
 from __future__ import annotations
 
@@ -37,6 +22,7 @@ from ._helpers import (
     _parse_duration_seconds,
     _supports_method,
 )
+from ._native import try_native_timer
 from ._reads import _handle_read_action
 from ._timers import (
     _cancel_timer,
@@ -69,7 +55,7 @@ __all__ = [
 ]
 
 # Entity-candidate declaration (read by ``TimerAgent``'s ``@agent`` call, see
-# ``ActionableAgent._entity_actions``). Timers and alarms are AgentHub-internal
+# ``ActionableAgent._entity_actions``). Timers and alarms use
 # logical labels, so no timer action acts on a recalled entity candidate: an
 # empty or kind-equal ``entity`` means "no name" (the only running timer, or a
 # question when that is ambiguous). ``delayed_action`` and ``sleep_timer`` name
@@ -79,6 +65,7 @@ _READ_ACTIONS: frozenset[str] = frozenset({"query_timer", "list_timers", "list_a
 _WRITE_ACTIONS: frozenset[str] = frozenset(
     {
         "start_timer",
+        "stop_timer_ringing",
         "cancel_timer",
         "extend_timer",
         "pause_timer",
@@ -108,11 +95,7 @@ async def execute_timer_action(
     timezone: str | None = None,
     span_collector=None,
 ) -> dict:
-    """Dispatch a parsed timer action.
-
-    All timer and alarm operations route to the internal ``TimerScheduler``;
-    HA ``timer.*`` services are no longer used.
-    """
+    """Dispatch a parsed action once, keeping each timer with its owner."""
     action_name = action.get("action", "").lower()
     entity_query = action.get("entity", "")
 
@@ -123,6 +106,9 @@ async def execute_timer_action(
             "new_state": None,
             "speech": f"Unknown timer action: {action_name}",
         }
+    result = await try_native_timer(action, ha_client, entity_index, device_id=device_id, area_id=area_id)
+    if result is not None:
+        return result
     if action_name in _READ_ACTIONS:
         return await _handle_read_action(
             action_name,
@@ -132,6 +118,7 @@ async def execute_timer_action(
             entity_matcher,
             agent_id,
             span_collector=span_collector,
+            device_id=device_id,
             area_id=area_id,
             timezone=timezone,
             parameters=action.get("parameters") or {},
@@ -140,11 +127,11 @@ async def execute_timer_action(
     if action_name == "start_timer":
         return await _start_timer(action, device_id=device_id, area_id=area_id, language=language)
     if action_name == "cancel_timer":
-        return await _cancel_timer(action, area_id=area_id)
+        return await _cancel_timer(action, area_id=area_id, device_id=device_id)
     if action_name == "extend_timer":
         return await _extend_timer(action, device_id=device_id, area_id=area_id, language=language)
     if action_name in ("pause_timer", "resume_timer", "finish_timer"):
-        return await _pause_or_resume_or_finish(action, area_id=area_id)
+        return await _pause_or_resume_or_finish(action, area_id=area_id, device_id=device_id)
     if action_name == "snooze_timer":
         return await _snooze_timer(action, device_id=device_id, area_id=area_id, language=language)
     if action_name == "start_timer_with_notification":

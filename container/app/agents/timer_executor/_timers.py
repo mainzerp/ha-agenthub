@@ -209,11 +209,13 @@ async def _find_timer_rows(
     area_id: str | None,
     states: frozenset[str] | None = None,
     set_seconds: int | None = None,
+    device_id: str | None = None,
 ) -> list[dict]:
     return await _helpers._find_rows(
         scheduler,
         entity_query,
         area_id=area_id,
+        device_id=device_id,
         kinds=_helpers.TIMER_KINDS,
         unnamed_kinds=_helpers.COUNTDOWN_KINDS,
         kind_word="timer",
@@ -226,6 +228,7 @@ async def _cancel_timer(
     action: dict,
     *,
     area_id: str | None,
+    device_id: str | None = None,
 ) -> dict:
     action_name = action.get("action", "").lower()
     entity_query = (action.get("entity") or "").strip()
@@ -242,6 +245,7 @@ async def _cancel_timer(
         scheduler,
         entity_query,
         area_id=area_id,
+        device_id=device_id,
         states=frozenset({"pending", "paused"}),
         set_seconds=set_seconds,
     )
@@ -298,11 +302,13 @@ async def _snooze_timer(
         # recurring alarm series) are never touched.
         same_name = await scheduler.list(
             logical_name=entity_query,
-            area=area_id,
+            area=area_id if device_id is None else None,
             kinds={"plain", "notification"},
             states={"pending", "paused"},
         )
         for row in same_name:
+            if device_id is not None and row.get("origin_device_id") != device_id:
+                continue
             if not _helpers._row_is_unnamed(row):
                 await scheduler.cancel(id_=row["id"])
     logical_name = _helpers.SNOOZE_LABEL if unnamed else entity_query
@@ -357,7 +363,9 @@ async def _extend_timer(
         }
 
     set_seconds = _helpers._timer_duration_selector(params)
-    rows = await _find_timer_rows(scheduler, entity_query, area_id=area_id, set_seconds=set_seconds)
+    rows = await _find_timer_rows(
+        scheduler, entity_query, area_id=area_id, device_id=device_id, set_seconds=set_seconds
+    )
     if not rows:
         return _not_found(entity_query, set_seconds)
     if len(rows) > 1:
@@ -647,6 +655,7 @@ async def _pause_or_resume_or_finish(
     action: dict,
     *,
     area_id: str | None,
+    device_id: str | None = None,
 ) -> dict:
     """``pause_timer``/``resume_timer``/``finish_timer`` against the scheduler.
 
@@ -672,7 +681,9 @@ async def _pause_or_resume_or_finish(
     else:
         states = frozenset({"pending", "paused"})
     set_seconds = _helpers._timer_duration_selector(action.get("parameters"))
-    rows = await _find_timer_rows(scheduler, entity_query, area_id=area_id, states=states, set_seconds=set_seconds)
+    rows = await _find_timer_rows(
+        scheduler, entity_query, area_id=area_id, device_id=device_id, states=states, set_seconds=set_seconds
+    )
     if not rows:
         if action_name == "resume_timer":
             speech = (

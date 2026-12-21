@@ -318,10 +318,12 @@ async def _find_rows(
     kind_word: str,
     states: frozenset[str] | None = None,
     set_seconds: int | None = None,
+    device_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Find scheduler rows for a user reference, room-scoped first.
+    """Find scheduler rows for a user reference.
 
-    The origin room is searched first; when it yields nothing, every room is
+    An explicit device is an exclusive scope, even after a room change.
+    Otherwise the origin room is searched first. If empty, every room is
     searched (timers set from chat, another room, or via ``target_satellite``
     carry a different ``origin_area``). An unnamed reference resolves to the
     rows of ``unnamed_kinds``; the caller acts when exactly one row remains
@@ -330,9 +332,11 @@ async def _find_rows(
     nothing it is applied to the ``unnamed_kinds`` rows instead.
     """
     unnamed = _is_unnamed(name, kind_word)
-    scopes: list[str | None] = [area_id, None] if area_id is not None else [None]
+    scopes: list[str | None] = [area_id, None] if area_id is not None and device_id is None else [None]
     for scope in scopes:
         rows = await scheduler.list(area=scope, kinds=set(kinds), **({"states": set(states)} if states else {}))
+        if device_id is not None:
+            rows = [r for r in rows if r.get("origin_device_id") == device_id]
         # Rows without a kind predate kinds and are plain timers.
         rows = [r for r in rows if (r.get("kind") or "plain") in kinds]
         unnamed_rows = [r for r in rows if (r.get("kind") or "plain") in unnamed_kinds]

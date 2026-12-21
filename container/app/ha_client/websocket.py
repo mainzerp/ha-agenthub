@@ -50,8 +50,8 @@ class EntityRegistryInfo:
     entity_id -> ``config`` / ``diagnostic`` (other entities are absent).
     ``entity_ids``: every registry entity that is neither hidden nor
     disabled (the ids whose aliases ``get_entity_aliases`` reads).
-    ``device_ids`` and ``platforms`` link satellites, media players and
-    ESPHome Assistant Volume controls. ``media_player_sources`` maps
+    ``device_ids`` and ``platforms`` link satellites, media players, timer
+    lists and ESPHome volume and ringing controls. ``media_player_sources`` maps
     Music Assistant players to their registered HA counterparts.
     ``media_player_link_issues`` maps every visible Music Assistant player
     that ``media_player_sources`` could not link to the reason why
@@ -67,6 +67,8 @@ class EntityRegistryInfo:
     media_player_sources: dict[str, tuple[str, ...]] = field(default_factory=dict)
     assistant_volume_ids: frozenset[str] = frozenset()
     media_player_link_issues: dict[str, MediaPlayerLinkIssue] = field(default_factory=dict)
+    timer_ringing_ids: frozenset[str] = frozenset()
+    stop_ringing_ids: frozenset[str] = frozenset()
 
     @cached_property
     def entities_by_device(self) -> dict[str, tuple[str, ...]]:
@@ -90,6 +92,8 @@ ENTITY_REGISTRY_ENTRIES_BATCH = 500
 # ESPHome uses MAC-type-object_id, MAC-type-name or MAC/device_id/type/name.
 _MAC = r"(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2})"
 _ASSISTANT_VOLUME = re.compile(rf"{_MAC}(?:-number-|/0/number/)assistant[ _]volume", re.IGNORECASE)
+_TIMER_RINGING = re.compile(rf"{_MAC}(?:-binary_sensor-|/0/binary_sensor/)timer[ _]ringing", re.IGNORECASE)
+_STOP_RINGING = re.compile(rf"{_MAC}(?:-button-|/0/button/)stop[ _]ringing", re.IGNORECASE)
 _ESPHOME_PLAYER = re.compile(rf"({_MAC})(?:-media_player-|/0/media_player/)", re.IGNORECASE)
 
 
@@ -157,6 +161,13 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
     platforms: dict[str, str] = {}
     player_ids: dict[str, str] = {}
     assistant_volume_ids: set[str] = set()
+    timer_ringing_ids: set[str] = set()
+    stop_ringing_ids: set[str] = set()
+    controls = {
+        "number": (_ASSISTANT_VOLUME, assistant_volume_ids),
+        "binary_sensor": (_TIMER_RINGING, timer_ringing_ids),
+        "button": (_STOP_RINGING, stop_ringing_ids),
+    }
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -169,15 +180,14 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
             visible.add(eid)
             platform = row.get("platform")
             uid = row.get("unique_id")
-            if (
-                eid.startswith("number.")
-                and platform == "esphome"
-                and isinstance(uid, str)
-                and _ASSISTANT_VOLUME.fullmatch(uid)
-                and re.fullmatch(r"number\.[a-z0-9_]+", eid)
-            ):
-                assistant_volume_ids.add(eid)
-            if eid in assistant_volume_ids or re.fullmatch(r"(?:assist_satellite|media_player)\.[a-z0-9_]+", eid):
+            domain, _, object_id = eid.partition(".")
+            linked = domain in {"assist_satellite", "media_player", "timer_list"}
+            if domain in controls and platform == "esphome" and isinstance(uid, str):
+                pattern, ids = controls[domain]
+                if pattern.fullmatch(uid) and re.fullmatch(r"[a-z0-9_]+", object_id):
+                    ids.add(eid)
+                    linked = True
+            if linked and re.fullmatch(r"[a-z0-9_]+", object_id):
                 device_id = row.get("device_id")
                 if isinstance(device_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", device_id):
                     device_ids[eid] = device_id
@@ -203,6 +213,8 @@ def parse_entity_registry_rows(rows: list[Any]) -> EntityRegistryInfo:
         platforms=platforms,
         media_player_sources=media_player_sources,
         assistant_volume_ids=frozenset(assistant_volume_ids),
+        timer_ringing_ids=frozenset(timer_ringing_ids),
+        stop_ringing_ids=frozenset(stop_ringing_ids),
         media_player_link_issues=_media_player_link_issues(platforms, player_ids, media_player_sources, hidden),
     )
 

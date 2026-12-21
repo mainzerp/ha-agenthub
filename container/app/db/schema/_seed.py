@@ -765,6 +765,8 @@ async def _seed_defaults(db: aiosqlite.Connection) -> None:
     )
 
     # Initial schema version
+    cursor = await db.execute("SELECT 1 FROM schema_version LIMIT 1")
+    first_install = await cursor.fetchone() is None
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (1)")
 
     # Default entity visibility rules
@@ -782,12 +784,6 @@ async def _seed_defaults(db: aiosqlite.Connection) -> None:
         ("media-agent", "domain_include", "camera"),
         ("scene-agent", "domain_include", "scene"),
         ("automation-agent", "domain_include", "automation"),
-        ("timer-agent", "domain_include", "persistent_notification"),
-        ("timer-agent", "domain_include", "media_player"),
-        # Labelled alarm helpers (AlarmMonitor) and announcement satellites
-        # must be visible to timer-agent; kept equal to migration 46.
-        ("timer-agent", "domain_include", "input_datetime"),
-        ("timer-agent", "domain_include", "assist_satellite"),
         ("calendar-agent", "domain_include", "calendar"),
         ("lists-agent", "domain_include", "todo"),
         ("cover-agent", "domain_include", "cover"),
@@ -824,6 +820,20 @@ async def _seed_defaults(db: aiosqlite.Connection) -> None:
         ("light-agent", "domain_include", "sensor"),
         ("light-agent", "device_class_include", "illuminance"),
     ]
+
+    # Reseeding on startup would undo custom rules before migration 60 can
+    # distinguish them from the factory defaults, or after an admin opt-out.
+    if first_install:
+        default_visibility_rules.extend(
+            ("timer-agent", "domain_include", domain)
+            for domain in (
+                "persistent_notification",
+                "media_player",
+                "input_datetime",
+                "assist_satellite",
+                "timer_list",
+            )
+        )
 
     await db.executemany(
         "INSERT OR IGNORE INTO entity_visibility_rules (agent_id, rule_type, rule_value) VALUES (?, ?, ?)",

@@ -434,6 +434,7 @@ _ACTIONS_WITHOUT_ENTITY: frozenset[str] = frozenset(
         # name" (the only running timer, or a clarifying question)
         "start_timer",
         "cancel_timer",
+        "stop_timer_ringing",
         "extend_timer",
         "pause_timer",
         "resume_timer",
