@@ -55,19 +55,20 @@ class DeviceDirectory:
     """In-memory device id -> :class:`DeviceOrigin` map plus area names."""
 
     def __init__(self) -> None:
+        self._refresh_token: object | None = None
         self._devices: dict[str, DeviceOrigin] = {}
         self._area_names: dict[str, str] = {}
 
     def replace(self, devices: dict[str, DeviceOrigin], area_names: dict[str, str] | None = None) -> None:
         """Install a fresh device map (and area names when given) atomically."""
+        self._refresh_token = None
         self._devices = dict(devices)
         if area_names is not None:
             self._area_names = {str(k): str(v) for k, v in area_names.items() if k and v}
 
     def reset(self) -> None:
         """Drop all cached data (tests)."""
-        self._devices = {}
-        self._area_names = {}
+        self.replace({}, {})
 
     def __len__(self) -> int:
         return len(self._devices)
@@ -93,8 +94,12 @@ class DeviceDirectory:
         getter = getattr(ha_client, "get_device_registry", None)
         if not callable(getter):
             return False
+        # A newer refresh or replacement supersedes both halves of this snapshot.
+        token = self._refresh_token = object()
         try:
             rows = await getter()
+            if token is not self._refresh_token or not isinstance(rows, dict):
+                return False
             if area_names is None:
                 area_getter = getattr(ha_client, "get_area_registry", None)
                 area_names = await area_getter() if callable(area_getter) else None
@@ -103,7 +108,7 @@ class DeviceDirectory:
         except Exception:
             logger.warning("Device registry refresh failed; keeping previous device map", exc_info=True)
             return False
-        if not isinstance(rows, dict):
+        if token is not self._refresh_token:
             return False
         self.replace(parse_device_rows(rows), area_names if isinstance(area_names, dict) else None)
         logger.debug("Device directory refreshed: %d devices", len(self._devices))

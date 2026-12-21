@@ -8,6 +8,7 @@ the orchestrator prelude, before cache replay, routing and dispatch.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
@@ -134,6 +135,43 @@ async def test_registry_update_refresh_moves_device_to_new_area():
     second = TaskContext(device_id="sat1")
     apply_device_origin(second, directory)
     assert (second.area_id, second.area_name) == ("office", "Office")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delay_area", [False, True])
+async def test_late_directory_refresh_cannot_undo_a_device_move(delay_area):
+    directory = DeviceDirectory()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed(value):
+        started.set()
+        await release.wait()
+        return value
+
+    async def old_devices():
+        rows = {"sat1": {"area_id": "kitchen"}}
+        return rows if delay_area else await delayed(rows)
+
+    async def old_areas():
+        return await delayed({"kitchen": "Kitchen"})
+
+    old = MagicMock()
+    old.get_device_registry = old_devices
+    old.get_area_registry = AsyncMock(side_effect=old_areas)
+    new = MagicMock()
+    new.get_device_registry = AsyncMock(return_value={"sat1": {"area_id": "office"}})
+    async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+        late = group.create_task(directory.refresh(old))
+        await started.wait()
+        assert await directory.refresh(new, {"office": "Office"})
+        release.set()
+
+    assert late.result() is False
+    assert old.get_area_registry.await_count == int(delay_area)
+    context = TaskContext(device_id="sat1")
+    apply_device_origin(context, directory)
+    assert (context.area_id, context.area_name) == ("office", "Office")
 
 
 @pytest.mark.asyncio

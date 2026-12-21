@@ -314,6 +314,29 @@ class TestStreamedSpeechFilter:
     """StreamedSpeechFilter applies the collected-text cleanup (asides +
     [FOLLOWUP]) incrementally to mediated token streams."""
 
+    def test_plain_text_crosses_stream_threshold_without_a_later_token(self):
+        speech = StreamedSpeechFilter()
+        text = "Your kitchen lights are now off and the hallway lamp is still on."
+        assert speech.feed(text[:60]) == text[:60]
+        assert speech.feed(text[60:61]) == text[60:61]
+        assert speech.feed(text[61:]) == text[61:]
+        assert speech.finish() == ("", False)
+
+    def test_followup_prefix_is_released_when_it_becomes_plain_text(self):
+        speech = StreamedSpeechFilter()
+        first = speech.feed("The device name is [FOLL")
+        assert first.rstrip() == "The device name is"
+        assert first + speech.feed("OW ME].") == "The device name is [FOLLOW ME]."
+        assert speech.finish() == ("", False)
+
+    @pytest.mark.parametrize("marker", ["#", "######", "-", "+", "*"])
+    def test_new_line_marker_waits_for_disambiguation(self, marker):
+        speech = StreamedSpeechFilter()
+        prefix = "The following devices are available."
+        assert speech.feed(prefix + "\n" + marker) == prefix
+        assert speech.feed(" **Office**") == "\nOffice"
+        assert speech.finish() == ("", False)
+
     def test_aside_and_tag_in_one_token(self):
         f = StreamedSpeechFilter()
         spoken = f.feed("Sure (smiles) the light is on. [FOLLOWUP]")

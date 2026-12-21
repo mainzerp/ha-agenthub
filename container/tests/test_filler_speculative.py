@@ -154,6 +154,81 @@ _SINGLE_LOW = [("light-agent", "turn on light", 0.95)]
 @patch("app.agents.orchestrator.SettingsRepository")
 @patch("app.agents.orchestrator.track_request", new_callable=AsyncMock)
 class TestSpeculativeFillerStreaming:
+    @pytest.mark.parametrize("after_threshold", [False, True])
+    async def test_ready_token_does_not_wait_for_filler_cleanup(self, mock_track, mock_settings, after_threshold):
+        mock_settings.get_value = _settings()
+        orch, dispatcher = _make_orchestrator()
+        started = asyncio.Event()
+        racing = asyncio.Event()
+        draining = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        release = asyncio.Event()
+        cleaned = asyncio.Event()
+        answered = asyncio.Event()
+        chunks = []
+
+        async def filler(user_text, agent_id, language):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cleanup_started.set()
+                await release.wait()
+                cleaned.set()
+                raise
+
+        async def observe_drain(task):
+            if task is not None and task.cancelling():
+                draining.set()
+            await _cancel_filler_future(task)
+
+        real_wait = asyncio.wait
+
+        async def observe_wait(tasks, **kwargs):
+            # Hold the late reply until the orchestrator actually starts the two-task race.
+            if len(tasks) == 2 and kwargs.get("return_when") == asyncio.FIRST_COMPLETED:
+                racing.set()
+            return await real_wait(tasks, **kwargs)
+
+        async def stream(_req):
+            if after_threshold:
+                await racing.wait()
+            yield {"token": "Ready", "done": False}
+            yield {"token": "", "done": True}
+
+        async def consume():
+            async for chunk in orch.handle_task_stream(_make_task()):
+                chunks.append(chunk)
+                if chunk.get("token") == "Ready":
+                    answered.set()
+
+        orch._invoke_filler_agent = AsyncMock(side_effect=filler)
+        orch._should_send_filler = AsyncMock(return_value=True)
+        orch._get_filler_threshold_ms = AsyncMock(return_value=0 if after_threshold else 60000)
+        orch._pipeline_director.run_classification = AsyncMock(side_effect=_classifier(_SINGLE_HIGH, wait_for=started))
+        dispatcher.dispatch_stream = stream
+        with (
+            patch("app.agents.orchestrator.asyncio.wait", new=observe_wait),
+            patch("app.agents.orchestrator._cancel_filler_future", new=observe_drain),
+        ):
+            consumer = asyncio.create_task(consume())
+            try:
+                async with asyncio.timeout(2):
+                    await cleanup_started.wait()
+                    await answered.wait()
+                    await draining.wait()
+                    assert not cleaned.is_set()
+                    assert not consumer.done()
+            finally:
+                release.set()
+                async with asyncio.timeout(2):
+                    await consumer
+        assert racing.is_set() is after_threshold
+        assert cleaned.is_set()
+        assert [c["token"] for c in chunks if c.get("token")] == ["Ready"]
+        assert not any(c.get("filler_push") for c in chunks)
+        orch._invoke_filler_agent.assert_awaited_once()
+
     async def test_speculative_filler_starts_before_classification_completes(self, mock_track, mock_settings):
         mock_settings.get_value = _settings()
         orch, dispatcher = _make_orchestrator()

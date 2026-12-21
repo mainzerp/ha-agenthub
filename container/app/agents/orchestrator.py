@@ -143,10 +143,10 @@ async def _cancel_filler_future(filler_future: asyncio.Task | None) -> None:
     Filler generation starts speculatively before classification (or at
     dispatch time with ``filler.speculative_start`` off); when the agent
     answers before the threshold, the target is not filler-eligible, or the
-    turn exits early, the filler task is cancelled here. Idempotent: a done
-    or already-cancelled task is left as-is. The await after ``cancel()`` is
-    suppression-scoped so a mid-flight filler dispatch unwinds cleanly, and
-    an already-finished task's exception is retrieved so it never logs
+    turn exits early, the filler task is cancelled here. A cancellation
+    already in progress is drained without interrupting cleanup again.
+    Suppress the filler's own cancellation while awaiting cleanup. Retrieve
+    an already-finished task's exception so it never logs
     "exception was never retrieved". A cancellation of the *calling* task
     that lands during that await is not swallowed: it is re-raised once the
     filler has unwound.
@@ -156,7 +156,8 @@ async def _cancel_filler_future(filler_future: asyncio.Task | None) -> None:
     if not filler_future.done():
         current = asyncio.current_task()
         cancelling_before = current.cancelling() if current is not None else 0
-        filler_future.cancel()
+        if not filler_future.cancelling():
+            filler_future.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await filler_future
         if current is not None and current.cancelling() > cancelling_before:
@@ -3257,7 +3258,6 @@ class OrchestratorAgent(BaseAgent):
                                 sc.filler_generated = True
                                 sc.filler_text_sent = filler_text
                                 sc.filler_skip_reason = "agent_first"
-                            await _cancel_filler_future(filler_task)
                             item = get_task.result()
                         elif _remaining_budget() <= 0:
                             raise _StreamDispatchTimeoutError
@@ -3287,7 +3287,6 @@ class OrchestratorAgent(BaseAgent):
                                 logger.debug("Agent responded during filler generation, skipping filler")
                                 if filler_text:
                                     sc.filler_skip_reason = "agent_first"
-                                await _cancel_filler_future(filler_task)
                                 item = get_task.result()
                             else:
                                 if filler_text:
@@ -3300,6 +3299,10 @@ class OrchestratorAgent(BaseAgent):
                                     sc.filler_sent = True
                                     logger.debug("Filler sent for %s: %s", target_agent, filler_text[:80])
                                 item = await _await_get(get_task)
+                        # When the agent wins either race, relay its answer while the
+                        # filler unwinds. The outer finally still drains the task.
+                        if filler_task is not None and not filler_task.done() and not filler_task.cancelling():
+                            filler_task.cancel()
                     finally:
                         if not get_task.done():
                             get_task.cancel()
@@ -3317,20 +3320,23 @@ class OrchestratorAgent(BaseAgent):
                 # The turn ended (agent answered, stream failed, or the
                 # dispatch timed out) -- make sure the filler task and
                 # the reader do not outlive the turn.
-                await _cancel_filler_future(filler_task)
-                reader_task.cancel()
                 try:
-                    await asyncio.wait_for(reader_task, timeout=5.0)
-                except (asyncio.CancelledError, TimeoutError):
-                    pass
-                except Exception:
-                    logger.debug("reader_task cleanup raised", exc_info=True)
-                try:
-                    await stream_iter.aclose()
-                except asyncio.CancelledError:
-                    pass
-                except Exception:
-                    logger.debug("stream_iter.aclose() raised during cleanup", exc_info=True)
+                    await _cancel_filler_future(filler_task)
+                finally:
+                    # Even a caller cancellation during the drain must close the reader.
+                    reader_task.cancel()
+                    try:
+                        await asyncio.wait_for(reader_task, timeout=5.0)
+                    except (asyncio.CancelledError, TimeoutError):
+                        pass
+                    except Exception:
+                        logger.debug("reader_task cleanup raised", exc_info=True)
+                    try:
+                        await stream_iter.aclose()
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        logger.debug("stream_iter.aclose() raised during cleanup", exc_info=True)
 
         stream_timed_out = False
         async with _optional_span(span_collector, "dispatch", agent_id=target_agent) as span:

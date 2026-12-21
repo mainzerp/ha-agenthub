@@ -223,16 +223,26 @@ class StreamedSpeechFilter:
         """Buffer ``token``; return the text now safe to emit ("" if none).
 
         Text past the first ``(`` that no ``)`` closes yet is held back: it
-        may still turn out to be an aside. The trailing ``len([FOLLOWUP])``
-        chars of cleaned text are held back as well so a tag fragment or an
-        undecided Markdown marker never leaks into a token frame.
+        may still turn out to be an aside. Keep a short initial fragment
+        recoverable on provider failure. Once streaming starts, hold only
+        trailing whitespace and unresolved Markdown or follow-up syntax.
         """
         self._raw += token
         last_close = self._raw.rfind(")")
         open_idx = self._raw.find("(", last_close + 1)
         stable = self._raw if open_idx == -1 else self._raw[:open_idx]
         cleaned = strip_markdown_markers(_remove_asides(stable))
-        safe_end = len(cleaned.rstrip()) - len(_FOLLOWUP_TAG)
+        candidate = cleaned.rstrip()
+        if not self._emitted_chars and len(candidate) <= len(_FOLLOWUP_TAG):
+            return ""
+
+        # A following space can turn a line prefix into a heading or bullet.
+        # A following letter can turn a lone asterisk into emphasis.
+        candidate = candidate.rstrip("#*-+").rstrip()
+        safe_end = len(candidate)
+        bracket = candidate.rfind("[", -len(_FOLLOWUP_TAG))
+        if bracket >= 0 and _FOLLOWUP_TAG.startswith(candidate[bracket:]):
+            safe_end = bracket
         if safe_end > self._emitted_len:
             emit = cleaned[self._emitted_len : safe_end]
             self._emitted_len = safe_end

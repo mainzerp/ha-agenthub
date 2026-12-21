@@ -402,10 +402,9 @@ class TestWsReceiveTimeout:
             ),
             patch(
                 "custom_components.ha_agenthub.conversation.asyncio.wait_for",
-                new=AsyncMock(),
+                wraps=asyncio.wait_for,
             ) as mock_wait,
         ):
-            mock_wait.return_value = entity._ws.receive.return_value
             chat_log = _FakeChatLog()
             turn_ws = await entity._ws_send_locked(user_input)
             await entity._process_via_ws_read(user_input, chat_log, turn_ws)
@@ -437,10 +436,9 @@ class TestWsReceiveTimeout:
             ),
             patch(
                 "custom_components.ha_agenthub.conversation.asyncio.wait_for",
-                new=AsyncMock(),
+                wraps=asyncio.wait_for,
             ) as mock_wait,
         ):
-            mock_wait.return_value = entity._ws.receive.return_value
             chat_log = _FakeChatLog()
             turn_ws = await entity._ws_send_locked(user_input)
             await entity._process_via_ws_read(user_input, chat_log, turn_ws)
@@ -478,10 +476,9 @@ class TestWsReceiveTimeout:
             ),
             patch(
                 "custom_components.ha_agenthub.conversation.asyncio.wait_for",
-                new=AsyncMock(),
+                wraps=asyncio.wait_for,
             ) as mock_wait,
         ):
-            mock_wait.return_value = entity._ws.receive.return_value
             chat_log = _FakeChatLog()
             turn_ws = await entity._ws_send_locked(user_input)
             await entity._process_via_ws_read(user_input, chat_log, turn_ws)
@@ -1761,17 +1758,10 @@ class TestUserIdForwarding:
             return_value=MagicMock(type=1, data='{"done": true, "token": "hi"}')
         )
         entity._ws = ws
-        with (
-            patch(
-                "custom_components.ha_agenthub.conversation.aiohttp.WSMsgType",
-                type("WSMsgType", (), {"TEXT": 1}),
-            ),
-            patch(
-                "custom_components.ha_agenthub.conversation.asyncio.wait_for",
-                new=AsyncMock(),
-            ) as mock_wait,
+        with patch(
+            "custom_components.ha_agenthub.conversation.aiohttp.WSMsgType",
+            type("WSMsgType", (), {"TEXT": 1}),
         ):
-            mock_wait.return_value = ws.receive.return_value
             chat_log = _FakeChatLog()
             turn_ws = await entity._ws_send_locked(user_input)
             await entity._process_via_ws_read(user_input, chat_log, turn_ws)
@@ -2178,6 +2168,89 @@ class TestDeltaStreaming(_WsStreamTestBase):
     """The WS read streams frames into the chat log as content deltas:
     filler frames become the in-stream preamble, tokens concatenate, the
     done frame terminates the stream, and every path returns in-turn."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "busy_lock", [True, False], ids=["send-lock", "spare-close"]
+    )
+    async def test_done_returns_before_socket_cleanup(self, busy_lock):
+        import asyncio
+
+        entity = self._make_entity()
+        shared = self._make_ws(AsyncMock())
+        done = self._text_frame({"done": True, "token": "Ready."})
+        ws = self._make_ws(AsyncMock(return_value=done))
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def close():
+            closing.set()
+            await release.wait()
+            closed.set()
+
+        ws.close.side_effect = close
+        if busy_lock:
+            await entity._ws_lock.acquire()
+        else:
+            entity._ws = shared
+        reply = asyncio.create_task(
+            entity._process_via_ws_read(self._make_user_input(), _FakeChatLog(), ws)
+        )
+        try:
+            result = await asyncio.wait_for(asyncio.shield(reply), 1)
+            assert result.response.async_set_speech.call_args.args[0] == "Ready."
+            if busy_lock:
+                assert entity._ws is None
+            else:
+                await asyncio.wait_for(closing.wait(), 1)
+            assert not closed.is_set()
+        finally:
+            if busy_lock:
+                entity._ws = shared
+                entity._ws_lock.release()
+            release.set()
+            await reply
+        await asyncio.wait_for(closed.wait(), 1)
+        ws.close.assert_awaited_once()
+        ws.receive.assert_awaited_once()
+        assert entity._ws is shared
+        shared.close.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_unload_drains_spare_socket_and_observes_close_error(self, caplog):
+        import asyncio
+
+        entity = self._make_entity()
+        shared = self._make_ws(AsyncMock())
+        entity._ws = shared
+        ws = self._make_ws(AsyncMock())
+        release = asyncio.Event()
+
+        async def close():
+            await release.wait()
+            raise RuntimeError("Unexpected close failure")
+
+        ws.close.side_effect = close
+        entity._reuse_shared_ws(ws)
+        # The HA stub has no base entity removal hook.
+        with patch(
+            "custom_components.ha_agenthub.conversation.super",
+            create=True,
+            return_value=AsyncMock(),
+        ):
+            removal = asyncio.create_task(entity.async_will_remove_from_hass())
+            try:
+                await asyncio.sleep(0)
+                assert entity._bridge_shutdown
+                assert not removal.done()
+            finally:
+                release.set()
+                await asyncio.wait_for(removal, 1)
+        ws.close.assert_awaited_once()
+        shared.close.assert_awaited_once()
+        assert not entity._ws_close_tasks
+        assert "Failed to close spare turn socket" in caplog.text
 
     @pytest.mark.asyncio
     async def test_filler_frame_becomes_in_stream_preamble(self):

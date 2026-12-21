@@ -308,6 +308,7 @@ class HaAgentHubConversationEntity(
         self._attr_unique_id = entry.entry_id
         self._reconnect_delay = RECONNECT_BASE_DELAY
         self._ws_lock = asyncio.Lock()
+        self._ws_close_tasks: set[asyncio.Task[None]] = set()
         self._ws_last_active: float = 0.0
         # Background reader on the idle shared socket: aiohttp answers the
         # container's pings only inside ``receive()``. Enabled once the
@@ -380,6 +381,9 @@ class HaAgentHubConversationEntity(
             await asyncio.gather(*bridge_tasks, return_exceptions=True)
         async with self._coalesce_lock:
             self._bridge_tasks.difference_update(bridge_tasks)
+        # No bridge can hand off another spare socket after the drain above.
+        if self._ws_close_tasks:
+            await asyncio.gather(*self._ws_close_tasks, return_exceptions=True)
         await self._disconnect_ws()
         # HA owns the shared session: drop the reference, never close it.
         self._session = None
@@ -452,7 +456,8 @@ class HaAgentHubConversationEntity(
     def _start_idle_reader_locked(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """Start the background reader for the idle shared socket ``ws``.
 
-        Caller MUST hold ``self._ws_lock`` and ``ws`` must be ``self._ws``.
+        Caller must own ``self._ws_lock`` or be in the synchronous handoff
+        in ``_reuse_shared_ws``. ``ws`` must be ``self._ws``.
         No-op before the entity is attached to hass, after shutdown, or when
         a reader for ``ws`` is already running.
         """
@@ -889,20 +894,29 @@ class HaAgentHubConversationEntity(
             raise
         return turn_ws
 
-    async def _reuse_shared_ws(self, turn_ws: aiohttp.ClientWebSocketResponse) -> None:
-        """Offer a finished turn's socket back as the shared connection.
+    def _reuse_shared_ws(self, turn_ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Return an idle socket immediately or retire it outside the reply path."""
+        if turn_ws.closed:
+            return
+        # All socket owners run on the HA event loop. Keep the lock check
+        # and handoff synchronous so no connect or send can interleave.
+        if (
+            not self._ws_lock.locked()
+            and self._ws is None
+            and not self._bridge_shutdown
+        ):
+            self._ws = turn_ws
+            self._ws_last_active = time.monotonic()
+            self._start_idle_reader_locked(turn_ws)
+            return
+        task = asyncio.create_task(self._close_local_ws(turn_ws))
+        self._ws_close_tasks.add(task)
+        task.add_done_callback(self._ws_close_done)
 
-        If another turn (or the reconnect loop) already installed a fresh
-        socket, the extra one is closed instead -- only one shared
-        connection is kept. A reused socket gets an idle reader again.
-        """
-        async with self._ws_lock:
-            if self._ws is None and not turn_ws.closed:
-                self._ws = turn_ws
-                self._ws_last_active = time.monotonic()
-                self._start_idle_reader_locked(turn_ws)
-                return
-        await self._close_local_ws(turn_ws)
+    def _ws_close_done(self, task: asyncio.Task[None]) -> None:
+        self._ws_close_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.warning("Failed to close spare turn socket", exc_info=error)
 
     async def _close_local_ws(self, turn_ws: aiohttp.ClientWebSocketResponse) -> None:
         """Best-effort close of a turn-owned socket; never touches ``self._ws``."""
@@ -1098,7 +1112,7 @@ class HaAgentHubConversationEntity(
             raise _WsDroppedAfterSendError() from err
         finally:
             if done_ok:
-                await self._reuse_shared_ws(turn_ws)
+                self._reuse_shared_ws(turn_ws)
             else:
                 await self._close_local_ws(turn_ws)
 

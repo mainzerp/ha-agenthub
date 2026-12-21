@@ -394,7 +394,7 @@ class TestStreamingMediation:
         # trailing holdback is dropped on mid-stream failure so a partial
         # tag can never leak.
         token_chunks = [c for c in chunks if not c.get("done") and c.get("token")]
-        assert "".join(c["token"] for c in token_chunks) == "Partia"
+        assert "".join(c["token"] for c in token_chunks) == "Partial mediated"
         done_chunks = [c for c in chunks if c.get("done")]
         assert len(done_chunks) == 1
         # mediated_speech suppressed (tokens were streamed) and the stored
@@ -1076,7 +1076,7 @@ class TestFollowupTagNotStreamed:
         assert "[FO" not in spoken
         assert "FOLLOWUP" not in spoken
         # Only the text beyond the 10-char holdback was spoken.
-        assert spoken == "Partial "
+        assert spoken.rstrip() == "Partial answer"
         done_chunks = [c for c in chunks if c.get("done")]
         assert len(done_chunks) == 1
 
@@ -1304,7 +1304,8 @@ def _setup_mediated_turn(mock_settings, mediation_stream, first_token_timeout="1
         yield {"token": "Full agent answer.", "done": True}
 
     dispatcher.dispatch_stream = _stream
-    orch._mediate_response_stream = mediation_stream
+    if mediation_stream is not None:
+        orch._mediate_response_stream = mediation_stream
     collector = SpanCollector("trace-mediation", source="ha")
     return orch, collector
 
@@ -1322,6 +1323,56 @@ async def _run_turn(orch, collector, conversation_id):
 
 
 class TestStreamedMediationFallback:
+    @pytest.mark.asyncio
+    @patch("app.agents.orchestrator.SettingsRepository")
+    @patch("app.agents.orchestrator.track_request", new_callable=AsyncMock)
+    @patch("app.llm.client.complete", new_callable=AsyncMock)
+    async def test_safe_sentence_reaches_caller_before_next_provider_chunk(
+        self, mock_complete, mock_track, mock_settings
+    ):
+        mock_complete.return_value = "light-agent (95%): Turn on light"
+        sentence = "The kitchen lights are on and both hallway lamps are now dimmed."
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        async def provider(*args, **kwargs):
+            yield sentence
+            waiting.set()
+            await release.wait()
+            yield " (smiles"
+            yield " warmly) Anything else? **[FOL"
+            yield "LOWUP]**"
+
+        orch, collector = _setup_mediated_turn(mock_settings, None)
+        orch._prepare_mediation_inputs = AsyncMock(return_value=(None, True))
+        task = _make_task(conversation_id="conv-early-sentence")
+        task.span_collector = collector
+        chunks = []
+
+        async def consume():
+            async for chunk in orch.handle_task_stream(task):
+                chunks.append(chunk)
+
+        def spoken():
+            return "".join(c["token"] for c in chunks if not c.get("done") and c.get("token"))
+
+        with patch("app.llm.client.complete_stream", provider):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+                tasks.create_task(consume())
+                await waiting.wait()
+                early = spoken()
+                release.set()
+
+        assert len(early) >= 61 and sentence.startswith(early)
+        expected = f"{sentence} Anything else?"
+        assert spoken().rstrip() == expected
+        (done,) = [c for c in chunks if c.get("done")]
+        assert done["voice_followup"] is True
+        assert "mediated_speech" not in done
+        orch._mediate_response.assert_not_awaited()
+        orch._store_turn.assert_awaited_once()
+        assert orch._store_turn.await_args.args[2] == expected
+
     @pytest.mark.asyncio
     @patch("app.agents.orchestrator.SettingsRepository")
     @patch("app.agents.orchestrator.track_request", new_callable=AsyncMock)
@@ -1499,9 +1550,8 @@ class TestStreamedMediationFallback:
         orch, collector = _setup_mediated_turn(mock_settings, _emit_then_fail, idle_timeout="0.05")
         spoken, done, meta = await asyncio.wait_for(_run_turn(orch, collector, f"conv-commit-{failure}"), timeout=5)
 
-        # Only the text beyond the 10-char hold-back was spoken; nothing is
-        # appended after the failure.
-        assert spoken == "The kitchen light"
+        # Stable text was already spoken. A later failure must not append fallback speech.
+        assert spoken == "The kitchen light is now on"
         assert "mediated_speech" not in done
         orch._mediate_response.assert_not_awaited()
         assert orch._store_turn.await_args.args[2] == "Full agent answer."

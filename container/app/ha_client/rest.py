@@ -6,9 +6,10 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -140,6 +141,13 @@ def _record_direct_ha_write_warning() -> int:
     return _direct_ha_write_warning_count
 
 
+@dataclass
+class _RegistryRead:
+    task: asyncio.Task[Any]
+    waiters: int = 0
+    published: bool = False
+
+
 class HARestClient:
     """Async REST client for the Home Assistant API."""
 
@@ -159,10 +167,7 @@ class HARestClient:
         # last-good value instead of an empty lookup that would wipe area,
         # alias and device enrichment for every entity.
         self._registry_last_good: dict[str, Any] = {}
-        # Last successfully fetched entity registry (hidden/disabled ids and
-        # own entity names); used as a fallback so a transient WS outage cannot
-        # wipe hidden filtering or the entities' own names.
-        self._last_entity_registry: EntityRegistryInfo | None = None
+        self._registry_reads: dict[str, _RegistryRead] = {}
 
     async def initialize(self) -> None:
         """Load HA URL from settings and create httpx client."""
@@ -565,6 +570,37 @@ class HARestClient:
         failed refetch, never served while a fetch succeeds.
         """
         self._registry_cache.clear()
+        # A new map detaches older reads. Their waiters will join the new generation.
+        self._registry_reads = {}
+
+    async def _read_registry(self, key: str, fetch: Callable[[], Coroutine[Any, Any, Any]]) -> Any:
+        """Share one cold read per key. Only the current generation can publish results."""
+        while True:
+            cached = self._registry_cache_get(key)
+            if cached is not None:
+                return cached
+            reads = self._registry_reads
+            read = reads.get(key)
+            if read is None:
+                read = reads[key] = _RegistryRead(asyncio.create_task(fetch()))
+            read.waiters += 1
+            try:
+                result = await asyncio.shield(read.task)
+            finally:
+                read.waiters -= 1
+                if not read.waiters:
+                    reads.pop(key, None)
+                    if not read.task.done():
+                        read.task.cancel()
+                        await asyncio.gather(read.task, return_exceptions=True)
+
+            if reads is not self._registry_reads:
+                continue
+            if result is not None and not read.published:
+                self._registry_last_good[key] = result
+                self._registry_cache_put(key, result)
+                read.published = True
+            return result
 
     def has_registry_data(self, key: str) -> bool:
         """Return True once the registry lookup ``key`` has been fetched successfully."""
@@ -583,20 +619,19 @@ class HARestClient:
         is NOT cached: the call returns a copy of the last-good lookup (or
         an empty dict when none exists yet) and the next call retries.
         """
-        cached = self._registry_cache_get(key)
-        if cached is not None:
-            return cached
-        rendered = await self.render_template(template)
-        result: dict[str, Any] | None = None
-        if rendered:
-            try:
-                data = json.loads(rendered)
-                if isinstance(data, list):
-                    result = parse_rows(data)
-            except asyncio.CancelledError:
-                raise
-            except (ValueError, TypeError, AttributeError):
-                logger.debug("Failed to parse %s template output", key, exc_info=True)
+
+        async def fetch() -> dict[str, Any] | None:
+            rendered = await self.render_template(template)
+            if rendered:
+                try:
+                    data = json.loads(rendered)
+                    if isinstance(data, list):
+                        return parse_rows(data)
+                except (ValueError, TypeError, AttributeError):
+                    logger.debug("Failed to parse %s template output", key, exc_info=True)
+            return None
+
+        result = await self._read_registry(key, fetch)
         if result is None:
             last_good = self._registry_last_good.get(key)
             logger.warning(
@@ -605,8 +640,6 @@ class HARestClient:
                 "keeping last good lookup" if last_good is not None else "no previous lookup available",
             )
             return dict(last_good) if last_good is not None else {}
-        self._registry_last_good[key] = result
-        self._registry_cache_put(key, result)
         return result
 
     async def get_area_registry(self) -> dict[str, str]:
@@ -661,10 +694,17 @@ class HARestClient:
         last-good lookup, or an empty one before the first success.
         """
         key = "entity_aliases"
-        cached = self._registry_cache_get(key)
-        if cached is not None:
-            return cached
-        result: dict[str, list[str]] | None = None
+        result = await self._read_registry(key, self._load_entity_aliases)
+        if result is not None:
+            return result
+        last_good = self._registry_last_good.get(key)
+        logger.warning(
+            "HA entity alias lookup failed; %s",
+            "keeping last good lookup" if last_good is not None else "continuing without aliases",
+        )
+        return dict(last_good) if last_good is not None else {}
+
+    async def _load_entity_aliases(self) -> dict[str, list[str]] | None:
         registry = await self.get_entity_registry()
         ws = self._state_observer
         reader = getattr(ws, "get_entity_aliases", None) if ws is not None else None
@@ -677,17 +717,8 @@ class HARestClient:
                 logger.debug("WebSocket get_entity_aliases failed", exc_info=True)
                 fetched = None
             if isinstance(fetched, dict):
-                result = fetched
-        if result is None:
-            last_good = self._registry_last_good.get(key)
-            logger.warning(
-                "HA entity alias lookup failed; %s",
-                "keeping last good lookup" if last_good is not None else "continuing without aliases",
-            )
-            return dict(last_good) if last_good is not None else {}
-        self._registry_last_good[key] = result
-        self._registry_cache_put(key, result)
-        return result
+                return fetched
+        return None
 
     async def get_device_names(self) -> dict[str, str]:
         """Return ``{entity_id: device_name}`` for entities with a parent device."""
@@ -796,7 +827,7 @@ class HARestClient:
         Before that, :meth:`get_hidden_entity_ids` returns an empty set that
         does NOT mean "no hidden entities" (the registry is WebSocket-only).
         """
-        return self._last_entity_registry is not None
+        return self.has_registry_data("entity_registry")
 
     def cached_entity_platform(self, entity_id: str) -> str | None:
         """Read a playback entity's integration from the current registry snapshot."""
@@ -838,11 +869,7 @@ class HARestClient:
         registry: EntityRegistryInfo | None = self._registry_cache_get("entity_registry")
         if registry is None or not registry.device_ids:
             return None
-        return tuple(
-            sorted(
-                eid for eid, did in registry.device_ids.items() if did == device_id and eid not in registry.hidden_ids
-            )
-        )
+        return registry.entities_by_device.get(device_id, ())
 
     async def get_entity_registry(self) -> EntityRegistryInfo:
         """Return visibility, names, categories and device links from HA's entity registry.
@@ -855,9 +882,13 @@ class HARestClient:
         the last-good registry, or an empty one before the first success
         (see :attr:`hidden_entity_ids_loaded`).
         """
-        cached = self._registry_cache_get("entity_registry")
-        if cached is not None:
-            return cached
+        result = await self._read_registry("entity_registry", self._load_entity_registry)
+        if result is None:
+            # Never publish a failed read as an empty list of hidden entities.
+            return self._registry_last_good.get("entity_registry") or EntityRegistryInfo()
+        return result
+
+    async def _load_entity_registry(self) -> EntityRegistryInfo | None:
         result: EntityRegistryInfo | None = None
         # PREFER-WS: entity registry is a WebSocket-only API in HA.
         ws = self._state_observer
@@ -877,11 +908,7 @@ class HARestClient:
                 ws.is_connected() if ws else False,
             )
         if not isinstance(result, EntityRegistryInfo):
-            # A failed fetch must never look like "no hidden entities" or
-            # "no own names": do not cache it, fall back to the last known data.
-            return self._last_entity_registry if self._last_entity_registry is not None else EntityRegistryInfo()
-        self._last_entity_registry = result
-        self._registry_cache_put("entity_registry", result)
+            return None
         logger.info(
             "Fetched %d hidden/disabled entities and %d own entity names from HA registry",
             len(result.hidden_ids),

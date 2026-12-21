@@ -438,9 +438,11 @@ on the SSE/WS streams.
   example "Short answer: ..."). The check is language-agnostic
   (`app/agents/filler.py::filler_rejection_reason`) and covers the
   speculative and the dispatch-time generation alike.
-- Cleanup: the per-turn filler slot in `_handle_task_stream_impl`
-  cancels and awaits any remaining filler task on every exit (early
-  exits, multi-agent, errors, client cancellation).
+- When the agent wins the single-agent race, the orchestrator cancels the
+  filler immediately. A ready token can be relayed while cancellation runs.
+  Stream cleanup waits for the filler and closes the agent reader. The
+  per-turn slot in `_handle_task_stream_impl` also drains unused speculative
+  work on early exits, multi-agent turns, errors and client cancellation.
 - Trace: `filler_generate` covers the real generation window (task
   start to completion) with `speculative`, `threshold_ms`, `was_sent`
   and `filler_text`. An unsent filler records `was_sent=false`,
@@ -531,8 +533,17 @@ request has priority over this history (`app/agents/turn_scope.py`):
   Named timer targets reuse the cached device ID when present. Announcement
   delivery uses a unique link per domain on the originating device, then the
   existing room fallback. The timer agent's visibility rules apply at delivery.
-- Registry invalidation or expiry discards the cached links for targeting.
-  Without a usable snapshot the origin lookup uses HA's template helper.
+- Each registry snapshot indexes visible entity IDs by device on first use.
+  Registry invalidation or expiry discards the cached links for targeting.
+  Without a usable snapshot the named timer lookup uses HA's template helper.
+- Concurrent misses for the same registry key share one read per HA client.
+  Independent keys can load in parallel. Cancelling the last waiter cancels
+  the read. Invalidation makes pending readers retry against the current
+  cache. After a failed refresh, async registry getters can return their last
+  successful result. Synchronous playback lookups require a fresh snapshot.
+- The in-memory device directory supplies the originating room without an HA
+  request. A newer refresh or replacement supersedes pending device and area
+  reads so a late result cannot undo a room change.
 - Announcement routing checks the latest indexed HA state. It skips unavailable
   satellites and media players and skips satellites that explicitly lack
   `ANNOUNCE`. Missing state or feature information still permits an attempt.
@@ -702,8 +713,10 @@ remaining turns while armed (e.g. voice turns without the STT tee).
   `receive()`, and a container-side close detaches the socket and requests
   a reconnect.
 - A turn takes the socket out of shared use before the request write. A
-  failed or cancelled send closes the socket; after a clean done frame
-  the socket is shared again.
+  failed or cancelled send closes the socket. After a clean done frame the
+  bridge immediately reuses the socket if the idle slot and connection lock
+  are free. Otherwise it closes the spare socket in the background. Entity
+  removal waits for outstanding closes.
 - The container answers every received message with frames ending in one
   terminal (`done=True`) frame, including a terminal error frame
   (`error: "Internal error"`) when dispatch raises or the stream ends
@@ -1034,8 +1047,13 @@ When `orchestrator.mediation_streaming_enabled` is `true` (default) and
 a personality is configured, single-agent streaming turns buffer the
 agent tokens, then stream the mediation LLM output as token frames
 (asides, `[FOLLOWUP]` and Markdown markers filtered incrementally;
-a lone `*` between spaces is kept).
-Fallback rule:
+a lone `*` between spaces is kept). The filter buffers the first ten
+characters to allow recovery from a short failed generation. Longer plain
+text goes out as soon as it is stable. Trailing whitespace, possible
+Markdown markers, unresolved asides and possible `[FOLLOWUP]` suffixes
+wait for disambiguation or a clean stream end.
+
+Fallback depends on whether speech has reached the client.
 
 - Nothing emitted yet: the reply is sent as `mediated_speech` on the
   terminal frame. A stall (no first token within

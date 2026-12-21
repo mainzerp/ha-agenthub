@@ -4,7 +4,7 @@ import time
 from unittest.mock import AsyncMock, Mock, patch
 
 from app.ha_client.rest import HARestClient
-from app.ha_client.websocket import HAWebSocketClient, parse_entity_registry_rows
+from app.ha_client.websocket import EntityRegistryInfo, HAWebSocketClient, parse_entity_registry_rows
 
 
 def test_registry_device_links_ignore_hidden_disabled_and_malformed_rows():
@@ -26,6 +26,22 @@ def test_registry_device_links_ignore_hidden_disabled_and_malformed_rows():
     assert info.device_ids == {"assist_satellite.room": "unit_1", "media_player.room": "unit_1"}
     assert info.hidden_ids == {"media_player.hidden", "assist_satellite.disabled"}
     assert "light.room" in info.entity_ids
+
+
+def test_entities_by_device_caches_sorted_visible_members_per_snapshot():
+    info = EntityRegistryInfo(
+        device_ids={
+            "media_player.den": "den",
+            "media_player.hidden": "den",
+            "media_player.loft": "loft",
+            "assist_satellite.den": "den",
+            "number.disabled": "other",
+        },
+        hidden_ids=frozenset({"media_player.hidden", "number.disabled"}),
+    )
+    members = info.entities_by_device
+    assert members == {"den": ("assist_satellite.den", "media_player.den"), "loft": ("media_player.loft",)}
+    assert info.entities_by_device is members
 
 
 async def test_cached_device_id_tracks_registry_refresh_without_extra_calls():
@@ -52,7 +68,9 @@ async def test_cached_device_id_tracks_registry_refresh_without_extra_calls():
     await client.get_hidden_entity_ids()
     assert client.cached_device_id_for_entity(satellite) == "old"
     assert client.cached_device_id_for_entity(player) is None
-    assert client.cached_entities_for_device("old") == (satellite,)
+    original = client.cached_entities_for_device("old")
+    assert original == (satellite,)
+    assert client.cached_entities_for_device("old") is original
     assert client.cached_entities_for_device("new") == ()
     ws.get_entity_registry.assert_awaited_once()
 
@@ -65,7 +83,9 @@ async def test_cached_device_id_tracks_registry_refresh_without_extra_calls():
     await client.get_entity_registry()
     assert client.cached_device_id_for_entity(satellite) == "new"
     assert client.cached_device_id_for_entity(player) == "new"
-    assert client.cached_entities_for_device("new") == (satellite, player)
+    refreshed = client.cached_entities_for_device("new")
+    assert refreshed == (satellite, player)
+    assert client.cached_entities_for_device("new") is refreshed
     assert client.cached_entities_for_device("old") == ()
 
     with patch("app.ha_client.rest.time") as clock:

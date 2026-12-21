@@ -9,6 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import aiohttp
@@ -66,6 +67,15 @@ class EntityRegistryInfo:
     media_player_sources: dict[str, tuple[str, ...]] = field(default_factory=dict)
     assistant_volume_ids: frozenset[str] = frozenset()
     media_player_link_issues: dict[str, MediaPlayerLinkIssue] = field(default_factory=dict)
+
+    @cached_property
+    def entities_by_device(self) -> dict[str, tuple[str, ...]]:
+        """Index visible device members once per registry snapshot."""
+        members: dict[str, list[str]] = {}
+        for entity_id, device_id in self.device_ids.items():
+            if entity_id not in self.hidden_ids:
+                members.setdefault(device_id, []).append(entity_id)
+        return {device_id: tuple(sorted(ids)) for device_id, ids in members.items()}
 
 
 # Registry entity categories that mark configuration and diagnostic entities

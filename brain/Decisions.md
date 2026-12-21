@@ -4,6 +4,26 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-21 — Release stable speech before the next provider chunk
+
+A fixed ten-character delay left a 64-character sentence at 54 characters
+on the wire. That can postpone [Assist streaming](https://github.com/home-assistant/core/blob/dev/homeassistant/components/assist_pipeline/default_pipeline.py)
+until another chunk arrives. Keep the initial recovery window for failed
+short generations, then hold only text whose cleanup is undecided. Let a
+ready agent token pass while a cancelled filler unwinds. Retire spare
+bridge sockets separately so another Show's connection cannot hold up an
+already completed reply. See [mediation streaming](../docs/architecture.md#mediation-streaming).
+
+## 2026-12-21 — Share registry reads across concurrent satellite requests
+
+A cold registry can send several identical requests to Home Assistant when
+two Shows and the dashboard need the same data. Share each lookup on the HA
+client and index entity links by device once per snapshot. This keeps the
+existing expiry and visibility boundaries. A registry event supersedes any
+pending reads to prevent an old response from restoring a previous room.
+Live device state and agent permissions still need independent checks.
+See [satellite device context](../docs/architecture.md#satellite-device-context).
+
 ## 2026-12-21 — Measure from the Assist speech-end notification
 
 Compare the timestamps of [Assist events](https://contributors.home-assistant.io/core/internals/assist-pipelines/)

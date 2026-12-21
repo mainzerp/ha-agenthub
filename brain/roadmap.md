@@ -83,12 +83,14 @@ Live pipeline in board format — headings are columns, cards are
 - Satellites 2/7 — Voice performance and reliability · priority: P1 · area: voice
   PERF-01 (`1edd942`) compares seven-day AgentHub trace durations by device.
   PERF-02 (`0336681`) shows recent HA STT, intent and TTS stages on demand.
-  PERF-03 measures from HA's speech-end event to transcript, stream release
-  and TTS end. Audible onset still requires device feedback. Verify on
-  `/dashboard/satellites` with concurrent requests from two Shows. Compare
-  with HA debug timestamps, including a run without streaming. Hardware
-  untested. Next, audit satellite context reuse and redundant HA requests
-  (PERF-04/05). [Scope](satellites.md)
+  PERF-03 (`2eb862c`) measures from HA's speech-end event to transcript,
+  stream release and TTS end. Audible onset still requires device feedback.
+  PERF-04/05 reuse device links and share overlapping HA registry reads.
+  VOI-10 releases stable text earlier and removes waits for filler and spare
+  socket cleanup. Verify on `/dashboard/satellites` with two Shows. Compare
+  stream release with HA debug timestamps and check one spoken reply per
+  request, including short actions after a room change. Hardware untested.
+  Next, exercise concurrent satellite turns end to end (PERF-07). [Scope](satellites.md)
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,
