@@ -52,10 +52,11 @@
             <p class="text-muted mt-sm mb-0" x-show="timingRuns && !timingRuns.length">No recent runs available for this pipeline.</p>
         </div>
         <div x-show="timingRuns && timingRuns.length" x-cloak>
-            <p class="text-muted text-sm mt-sm">Speech-to-text (STT) includes listening. HA intent includes agent processing and Home Assistant overhead. Home Assistant can end the text-to-speech (TTS) stage before streamed audio is ready. These stages do not measure time to audible playback. A dash means timing is unavailable.</p>
+            <p class="text-muted text-sm mt-sm">Speech-to-text (STT) includes listening. HA intent includes agent processing and Home Assistant overhead. Home Assistant can end the text-to-speech (TTS) stage before streamed audio is ready.</p>
+            <p class="text-muted text-sm"><strong>After speech end</strong> shows elapsed time from when Home Assistant reports that speech ended. The stream may start with a filler phrase. These timings do not measure time to audible playback. A dash means timing is unavailable.</p>
             <div class="table-container-flush">
                 <table class="data-table data-table--stack" aria-label="Recent Assist pipeline runs">
-                    <thead><tr><th>Device</th><th>Started (local)</th><th>STT</th><th>HA intent</th><th>TTS</th></tr></thead>
+                    <thead><tr><th>Device</th><th>Started (local)</th><th>STT</th><th>HA intent</th><th>TTS</th><th>After speech end</th></tr></thead>
                     <tbody>
                         <template x-for="(run, index) in (timingRuns || [])" :key="index">
                             <tr>
@@ -64,6 +65,13 @@
                                 <td data-label="STT" x-text="duration(run.stt_ms)"></td>
                                 <td data-label="HA intent" x-text="duration(run.intent_ms)"></td>
                                 <td data-label="TTS" x-text="duration(run.tts_ms)"></td>
+                                <td data-label="After speech end">
+                                    <div class="text-sm min-w-0">
+                                        <template x-for="line in afterSpeechEnd(run)" :key="line">
+                                            <div x-text="line"></div>
+                                        </template>
+                                    </div>
+                                </td>
                             </tr>
                         </template>
                     </tbody>
@@ -770,6 +778,16 @@ function satellitesPage() {
         duration(ms) {
             if (!Number.isFinite(ms) || ms < 0) return '—';
             return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+        },
+
+        afterSpeechEnd(run) {
+            var values = [run.vad_to_stt_ms, run.vad_to_stream_ms, run.vad_to_tts_end_ms];
+            if (!values.some(ms => Number.isFinite(ms) && ms >= 0)) return ['—'];
+            return [
+                'Transcript ' + this.duration(run.vad_to_stt_ms),
+                'Stream release ' + this.duration(run.vad_to_stream_ms),
+                'TTS end ' + this.duration(run.vad_to_tts_end_ms)
+            ];
         },
 
         agentHubTimingLine(activity) {

@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-21 — Measure from the Assist speech-end notification
+
+Compare the timestamps of [Assist events](https://contributors.home-assistant.io/core/internals/assist-pipelines/)
+within one run. The nested VAD timestamp is an offset in audio that can
+include the wake word. Mixing it with wall-clock times would skew the result.
+Show the first stream release separately from TTS completion because it can
+carry a filler phrase. Only a playback signal from the device could confirm
+when the speaker started playing the reply.
+
 ## 2026-12-20 — Read Assist stage timings on demand
 
 Use the selected pipeline's [HA debug events](https://github.com/home-assistant/core/blob/dev/homeassistant/components/assist_pipeline/websocket_api.py) only on explicit admin request.

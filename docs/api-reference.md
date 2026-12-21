@@ -1065,11 +1065,21 @@ request has no valid duration, even when earlier requests have one.
 
 The timing endpoint inspects up to ten recent Home Assistant debug runs, with at most
 three detail reads in flight per request. Each completed, error-free run with a measured
-stage and visible satellite origin returns only `device_id`, UTC `started_at` and nullable
-`stt_ms`, `intent_ms`, `tts_ms`, newest first. A supplied satellite entity must be visible.
+stage and visible satellite origin returns `device_id`, UTC `started_at` and the nullable
+timings below, newest first. A supplied satellite entity must be visible.
 Without one, the intent device ID must belong to a visible satellite. Conflicting identities
-are skipped. Durations use each stage's start and end events. The HA intent interval includes
-HA overhead. A TTS result can be a stream URL and does not confirm playback.
+are skipped. `stt_ms`, `intent_ms` and `tts_ms` use each stage's start and end events.
+The HA intent interval includes HA overhead.
+
+Three additional durations use the top-level timestamp of a single `stt-vad-end` event
+during STT as their common origin. Missing, invalid or ambiguous speech end leaves all
+three `null`. Missing endpoints leave the corresponding value `null`. Zero is valid.
+
+- `vad_to_stt_ms` ends at `stt-end`.
+- `vad_to_stream_ms` ends at the first `intent-progress` with `data.tts_start_streaming`
+  set to boolean `true` during intent processing. The stream can begin with filler.
+- `vad_to_tts_end_ms` ends at `tts-end`. A TTS result can be a stream URL and does not
+  confirm playback.
 
 `partial` is true if some detail reads failed. An empty history or no matching runs yields
 an empty list. Both diagnostic endpoints return 503 on an unavailable HA connection or

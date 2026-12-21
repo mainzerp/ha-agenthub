@@ -443,6 +443,16 @@ async def test_pipeline_timings_keep_concurrent_visible_satellites_and_no_conten
         "hidden": _debug_run(2, "dev3", hidden),
         "missing": _debug_run(3, "unknown", "assist_satellite.missing"),
     }
+    events = runs["first"]["events"]
+    events.insert(2, {"type": "stt-vad-end", "timestamp": "2026-12-19T10:15:00.750Z", "data": {"timestamp": 500}})
+    events.insert(
+        5,
+        {
+            "type": "intent-progress",
+            "timestamp": "2026-12-19T10:15:01.500Z",
+            "data": {"tts_start_streaming": True, "chat_log_delta": {"content": "private-text"}},
+        },
+    )
     ha.send_ws_command = _debug_commands(runs)
     async with _client(request) as client:
         response = await client.get(TIMINGS, params={"pipeline_id": PIPELINE})
@@ -455,6 +465,8 @@ async def test_pipeline_timings_keep_concurrent_visible_satellites_and_no_conten
     assert [r["device_id"] for r in body["runs"]] == ["dev2", "dev1"]
     for run, second in zip(body["runs"], [1, 0], strict=True):
         assert datetime.fromisoformat(run.pop("started_at")) == datetime(2026, 12, 19, 10, 15, second, tzinfo=UTC)
+        expected = (250, 750, 5250) if run["device_id"] == "dev1" else (None, None, None)
+        assert (run.pop("vad_to_stt_ms"), run.pop("vad_to_stream_ms"), run.pop("vad_to_tts_end_ms")) == expected
         assert set(run) == {"device_id", "stt_ms", "intent_ms", "tts_ms"}
         assert (run["stt_ms"], run["intent_ms"], run["tts_ms"]) == (1000, 2000, 3000)
     assert ha.send_ws_command.await_args_list[0] == call(LIST_RUNS, pipeline_id=PIPELINE)

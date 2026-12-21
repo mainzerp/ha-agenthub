@@ -43,6 +43,23 @@ def _visible_device(run: dict, intent: dict, satellites: dict[str, str]) -> str 
     return device
 
 
+def _after_speech(times: dict[str, datetime], markers: dict[str, datetime | None]) -> dict[str, float | None]:
+    """Measure from HA's speech-end notification using only the event clock."""
+    elapsed: dict[str, float | None] = {"vad_to_stt_ms": None, "vad_to_stream_ms": None, "vad_to_tts_end_ms": None}
+    vad = markers.get("vad")
+    if vad is None or not times["stt-start"] <= vad <= times["stt-end"]:
+        return elapsed
+
+    ms = timedelta(milliseconds=1)
+    elapsed["vad_to_stt_ms"] = (times["stt-end"] - vad) / ms
+    stream = markers.get("stream")
+    if stream is not None and times["stt-end"] <= times["intent-start"] <= stream <= times["intent-end"]:
+        elapsed["vad_to_stream_ms"] = (stream - vad) / ms
+    if "tts-end" in times and times["stt-end"] <= times["tts-end"]:
+        elapsed["vad_to_tts_end_ms"] = (times["tts-end"] - vad) / ms
+    return elapsed
+
+
 def parse_pipeline_run(events: object, satellites: dict[str, str]) -> dict[str, Any] | None:
     """Return measured stage durations for one completed, error-free run on a visible satellite.
 
@@ -53,6 +70,7 @@ def parse_pipeline_run(events: object, satellites: dict[str, str]) -> dict[str, 
         return None
     times: dict[str, datetime] = {}
     starts: dict[str, dict] = {}
+    markers: dict[str, datetime | None] = {}
     previous = None
     for event in events:
         if not isinstance(event, dict):
@@ -61,6 +79,16 @@ def parse_pipeline_run(events: object, satellites: dict[str, str]) -> dict[str, 
         # A pipeline timeout can report an error *after* run-end.
         if not isinstance(kind, str) or kind == "error":
             return None
+        if kind == "stt-vad-end":
+            # data.timestamp is an offset in the recording. Repeated markers are ambiguous.
+            valid = "vad" not in markers and "stt-start" in times and "stt-end" not in times
+            markers["vad"] = _utc_timestamp(event.get("timestamp")) if valid else None
+        elif kind == "intent-progress" and "stream" not in markers:
+            if "intent-start" not in times or "intent-end" in times:
+                continue
+            data = event.get("data")
+            if isinstance(data, dict) and data.get("tts_start_streaming") is True:
+                markers["stream"] = _utc_timestamp(event.get("timestamp"))
         if kind not in _BOUNDARIES:
             continue
         if kind in times or "run-end" in times or (not times and kind != "run-start"):
@@ -91,4 +119,5 @@ def parse_pipeline_run(events: object, satellites: dict[str, str]) -> dict[str, 
         durations[f"{stage}_ms"] = (end - start) / timedelta(milliseconds=1) if start and end else None
     if all(value is None for value in durations.values()):
         return None
+    durations.update(_after_speech(times, markers))
     return {"device_id": device, "started_at": times["run-start"].isoformat(timespec="microseconds"), **durations}

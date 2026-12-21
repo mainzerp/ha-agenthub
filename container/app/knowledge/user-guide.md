@@ -258,11 +258,13 @@ Links come from the Home Assistant device and entity registries. A Music Assista
 
 On **Satellites**, choose **Load pipelines**, select the Assist pipeline used by your speakers and choose **Load timings**. Repeat **Load timings** after another voice request. Automatic page refreshes leave this snapshot alone. The Home Assistant account used by AgentHub needs administrator access to read pipeline debug data.
 
-The table checks up to ten recent runs of that pipeline across all devices. It shows completed, successful runs that can be matched to a visible satellite. Use the local start time and device name to compare with Home Assistant's debug view. A dash means the stage was absent.
+The table checks up to ten recent runs of that pipeline across all devices. It shows completed, successful runs that can be matched to a visible satellite. Use the local start time and device name to compare with Home Assistant's debug view. A dash means the measurement is unavailable.
 
 - **STT** includes listening, so longer commands can increase this time.
 - **HA intent** includes Home Assistant overhead and the selected conversation agent. The separate seven-day AgentHub figures measure backend processing only.
 - **TTS** covers the Home Assistant text-to-speech stage. Streaming audio may still be loading when it ends. The table cannot tell when the speaker became audible.
+
+**After speech end** shows how long it took Home Assistant to report the transcript, release the stream and finish the TTS stage. All three times start when Home Assistant signals the end of speech. For example, a transcript at 200 ms and a stream release at 700 ms mean that another 500 ms elapsed between them. The stream can start with a filler phrase. Some pipelines omit the speech-end signal or skip streaming.
 
 AgentHub reads the selected pipeline's debug events on demand. It discards the raw events after extracting timings and sends no transcripts or audio links to the dashboard.
 

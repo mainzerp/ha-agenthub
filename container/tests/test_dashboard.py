@@ -402,6 +402,10 @@ class TestDashboardTemplateRendering:
         assert "HA intent includes agent processing and Home Assistant overhead" in html
         assert "text-to-speech (TTS) stage before streamed audio is ready" in html
         assert "do not measure time to audible playback" in html
+        assert "<th>After speech end</th>" in html and 'data-label="After speech end"' in html
+        assert 'x-for="line in afterSpeechEnd(run)"' in html
+        assert "Home Assistant reports that speech ended" in html
+        assert "stream may start with a filler phrase" in html
         for field in ("stt_ms", "intent_ms", "tts_ms"):
             assert f'x-text="duration(run.{field})"' in html
         assert 'x-show="timingsPartial"' in html
@@ -1036,6 +1040,12 @@ def test_assist_pipeline_timings_are_opt_in_and_keep_zero_values():
             assert.equal(page.duration(run.stt_ms), '0 ms');
             assert.equal(page.duration(run.intent_ms), '1.28 s');
             assert.equal(page.duration(run.tts_ms), '—');
+            assert.deepEqual(page.afterSpeechEnd(run), ['—']);
+            assert.deepEqual(page.afterSpeechEnd({ vad_to_stt_ms: null, vad_to_stream_ms: null, vad_to_tts_end_ms: null }), ['—']);
+            assert.deepEqual(page.afterSpeechEnd({ vad_to_stt_ms: 0, vad_to_stream_ms: null, vad_to_tts_end_ms: 1500 }),
+                             ['Transcript 0 ms', 'Stream release —', 'TTS end 1.50 s']);
+            assert.deepEqual(page.afterSpeechEnd({ vad_to_stt_ms: 125, vad_to_stream_ms: 360, vad_to_tts_end_ms: 805 }),
+                             ['Transcript 125 ms', 'Stream release 360 ms', 'TTS end 805 ms']);
             poll();
             assert.deepEqual(requests.slice(4), [overview]);
             page.selectPipeline('one');
