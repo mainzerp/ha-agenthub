@@ -21,6 +21,7 @@ from app.agents.mediation import TEMPLATE_SPEECH_SOURCES, speech_source_of, veri
 from app.agents.personalization import mediation_speaker_kwargs, personalization_user_id, speaker_profile_id
 from app.agents.sanitize import strip_markdown
 from app.agents.task_pipeline import CacheReplayResult, DispatchResult
+from app.agents.visual_delivery import visual_from_result
 from app.cache.cache_manager import CacheManager
 from app.models.agent import FALLBACK_AGENT, IngressTask, source_is_stateless_task
 
@@ -463,6 +464,7 @@ class DefaultDispatchStrategy(DispatchStrategy):
                 directive_reason=directive_reason,
                 speech_source=speech_source_of((result or {}).get("metadata")),
                 verify_unconfirmed=verify_unconfirmed_of((result or {}).get("metadata")),
+                visual_response=visual_from_result(result),
             )
 
         # Multi-agent dispatch
@@ -739,6 +741,7 @@ class DefaultFinalizationStrategy(FinalizationStrategy):
                 speech_source=dispatch_result.speech_source,
                 localize_speech=dispatch_result.speech_source in TEMPLATE_SPEECH_SOURCES,
                 verify_unconfirmed=dispatch_result.verify_unconfirmed,
+                visual_response=dispatch_result.visual_response,
             )
 
         response = {

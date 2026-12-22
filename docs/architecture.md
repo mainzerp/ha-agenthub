@@ -639,6 +639,22 @@ request has priority over this history (`app/agents/turn_scope.py`):
   voice path does not. That endpoint reuses the cached registry and the cached
   profiles and adds one state read and one trace query per page load.
 
+### Visual responses
+
+- A single successful `query_weather_forecast` can carry `visual_response` in
+  internal `TaskResult.metadata`. The climate executor projects up to seven
+  periods from the same forecast used for speech. `WeatherForecast` contains
+  no display target or controls. No extra model or HA request is needed.
+- Both streaming and non-streaming turns pass validated data to the orchestrator
+  at finalization. Public replies, speech and cache entries stay independent
+  of the display payload.
+- `DisplayDelivery` accepts only foreground HA turns with a valid originating
+  registry device ID. It never infers the target from an area or conversation.
+  An adapter must verify display support on that exact device or skip delivery.
+- No display adapter is installed by default. An optional `app.state.display_adapter`
+  runs asynchronously with a two-second timeout. New submissions cancel pending
+  delivery on the same device. Missing support and delivery errors leave speech intact.
+
 ### Voice Follow-Up Questions
 
 When a turn ends in a clarifying question (entity not found, ambiguous

@@ -72,6 +72,7 @@ from app.models.agent import (
     TaskContext,
     TaskResult,
 )
+from app.models.visual import parse_visual_response
 from app.security.redaction import REDACTED, is_sensitive_key, redact_sensitive_text, redact_sensitive_values
 
 logger = logging.getLogger(__name__)
@@ -1191,6 +1192,26 @@ class ActionableAgent(BaseAgent):
         return {**result, "speech": text, "speech_source": SPEECH_SOURCE_CONFIRMATION}, None
 
     @staticmethod
+    def _executor_metadata(result: dict, *, agent_id: str | None = None, action: str | None = None) -> dict:
+        """Reserve visual_response for validated single-action results from the executor."""
+        metadata = dict(result.get("metadata") or {})
+        metadata.pop("visual_response", None)
+        if (
+            agent_id == "climate-agent"
+            and action == "query_weather_forecast"
+            and result.get("success") is True
+            and result.get("visual_response") is not None
+            and not (
+                result.get("voice_followup") or result.get("error") or result.get("directive") or result.get("noop")
+            )
+            and metadata.get("verify_outcome") != VERIFY_UNVERIFIED
+        ):
+            visual = parse_visual_response(result["visual_response"])
+            if visual is not None and visual.entity_id == result.get("entity_id"):
+                metadata["visual_response"] = visual.model_dump(mode="json")
+        return metadata
+
+    @staticmethod
     def _action_executed_from_result(
         action: dict,
         result: dict,
@@ -1306,7 +1327,7 @@ class ActionableAgent(BaseAgent):
                     directive=result.get("directive"),
                     reason=result.get("reason"),
                     metadata={
-                        **(result.get("metadata") or {}),
+                        **self._executor_metadata(result),
                         "speech_source": result.get("speech_source", SPEECH_SOURCE_TEMPLATE),
                     },
                     voice_followup=bool(result.get("voice_followup")),
@@ -1336,7 +1357,7 @@ class ActionableAgent(BaseAgent):
             )
         )
 
-        metadata = dict(results[0].get("metadata") or {})
+        metadata = self._executor_metadata(results[0])
         # One unconfirmed action hedges the whole merged speech: the
         # orchestrator must not personality-mediate it into a success claim.
         if any((result.get("metadata") or {}).get("verify_outcome") == VERIFY_UNVERIFIED for result in results):
@@ -1720,7 +1741,8 @@ class ActionableAgent(BaseAgent):
                 speech_source = (
                     result.get("speech_source", SPEECH_SOURCE_TEMPLATE) if final_speech else SPEECH_SOURCE_TEMPLATE
                 )
-                metadata = {**(result.get("metadata") or {}), "speech_source": speech_source}
+                metadata = self._executor_metadata(result, agent_id=agent_id, action=action.get("action"))
+                metadata["speech_source"] = speech_source
                 _t5 = time.perf_counter()
                 logger.info(
                     "dispatch_timing agent=%s pre_entities=%.1fms entities=%.1fms llm_parse=%.1fms ha_action=%.1fms post_action=%.1fms total=%.1fms",

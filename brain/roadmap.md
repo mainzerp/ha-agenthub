@@ -6,12 +6,6 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
-- Satellites 6/7 — Native display integration · priority: P1 · area: integration
-  Derive optional cards from executed results. Check support for
-  [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177) first.
-  Verify a card reaches only the requesting Show and speech still works
-  without display support or when delivery fails.
-
 - Tech-debt and stability hardening · priority: P1 · area: core
   Outcome: daily-driver reliability protected; known debt burned down.
   Includes the legacy `agent-assist` identifier removal tracked in `TODO.md`.
@@ -159,6 +153,13 @@ Live pipeline in board format — headings are columns, cards are
   request from a different Show targeting that same idle speaker. Confirm
   artwork, track changes and return to the music page after a question on
   the playing Show. Check the actual target in the trace if they differ.
+- Satellites 6/7 — Native display integration · priority: P1 · area: integration
+  DSP-01/02/04/17 carry [forecast data](../docs/architecture.md#visual-responses)
+  separately from speech to a test adapter. From `container`, run
+  `python -m pytest tests/test_visual_response_pipeline.py -q`.
+  Next, verify single-device support for [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
+  before implementing DSP-03. Hardware check pending with two Shows. Only the
+  requesting Show should display the forecast. Speech must survive display failure.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.

@@ -96,8 +96,12 @@ Hardware verification is outstanding.
 
 ## 6. Native display integration
 
-Check availability and contract of [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
-before committing to an adapter. Keep action buttons bound to approved operations.
+The [internal display path](../docs/architecture.md#visual-responses) supports
+forecast facts with a test adapter. No cards are sent to real devices yet.
+Check the available version of [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
+before implementing DSP-03. The proposed `hassmic_cards.show` can broadcast
+when the target is missing. Require an explicit, supported device and keep
+any future action buttons bound to approved operations.
 
 - P1 DSP-01 Carry structured display data from executed results.
 - P1 DSP-02 Separate display content from spoken text.

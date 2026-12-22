@@ -18,6 +18,7 @@ from app.agents.conversation_manager import ConversationManager
 from app.agents.dispatch_manager import DispatchManager
 from app.cache.cache_manager import ActionReplayOutcome, CacheManager, RoutingSkipOutcome
 from app.models.agent import IngressTask
+from app.models.visual import WeatherForecast
 
 if TYPE_CHECKING:
     from app.agents.pipeline_strategies import (
@@ -61,6 +62,7 @@ class DispatchResult:
     # confirmed (``mediation.verify_unconfirmed_of``): personality mediation
     # is skipped so the hedge is never rephrased into a success claim.
     verify_unconfirmed: bool = False
+    visual_response: WeatherForecast | None = None
 
 
 class PipelineDirector:

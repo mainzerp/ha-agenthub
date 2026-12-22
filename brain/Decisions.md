@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-22 — Separate native display data from speech
+
+Reuse executed forecast data so a visual reply needs no extra model call or
+weather lookup. Keep delivery asynchronous and restrict it to the originating
+HA device so slow displays cannot delay speech or leak replies to other rooms.
+Defer the Echo adapter until the [upstream card service](https://github.com/Gamer92000/echo-dot-assist/pull/177)
+can be verified on a supported build. See [visual responses](../docs/architecture.md#visual-responses).
+
 ## 2026-12-22 — Skip further COM work
 
 Native Echo Dot Assist communication meets this household's needs. Remove

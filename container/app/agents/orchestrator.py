@@ -62,6 +62,7 @@ from app.agents.sanitize import strip_markdown, strip_markdown_markers, strip_pa
 from app.agents.speaker_topics import SpeakerTopics, classification_topic
 from app.agents.task_pipeline import PipelineDirector
 from app.agents.turn_scope import SPEAKER_SCOPE_WAIT_S, scope_turns_to_speaker
+from app.agents.visual_delivery import DisplayAdapter, DisplayDelivery, visual_from_result
 from app.analytics.collector import track_request, track_request_background
 from app.analytics.tracer import _optional_span, record_request_attribute, sanitize_trace_value
 from app.cache.cache_manager import ActionReplayOutcome, RoutingSkipOutcome
@@ -85,6 +86,7 @@ from app.models.agent import (
     source_allows_filler,
     source_is_stateless_task,
 )
+from app.models.visual import WeatherForecast
 from app.voice import PendingSpeakerLookup, discard_pending_speaker, start_speaker_lookup
 
 logger = logging.getLogger(__name__)
@@ -520,6 +522,7 @@ class StreamingContext:
     # True when the terminal chunk's English template speech was held back
     # from the token relay so finalization can localize it first.
     speech_held_for_localization: bool = False
+    visual_response: WeatherForecast | None = None
 
     def __post_init__(self) -> None:
         pass
@@ -584,6 +587,7 @@ def _apply_filler_generate_timing(span: dict[str, Any], generation: FillerGenera
         ha_client=getattr(app.state, "ha_client", None),
         entity_index=getattr(app.state, "entity_index", None),
         filler_agent=filler,
+        display_adapter=getattr(app.state, "display_adapter", None),
     ),
 )
 class OrchestratorAgent(BaseAgent):
@@ -599,12 +603,15 @@ class OrchestratorAgent(BaseAgent):
         filler_agent=None,
         agent_registry: CachedAgentRegistry | None = None,
         event_bus=None,
+        display_adapter: DisplayAdapter | None = None,
     ) -> None:
         super().__init__(ha_client=ha_client, entity_index=entity_index)
         self._dispatcher = dispatcher
         self._cache_manager = cache_manager
         self._filler_agent = filler_agent
         self._event_bus = event_bus
+        self._display_adapter = display_adapter
+        self._display_delivery = DisplayDelivery()
         self._default_timeout: int = 5
         self._mediation_model: str | None = None
         self._mediation_temperature: float = 0.3
@@ -1989,6 +1996,7 @@ class OrchestratorAgent(BaseAgent):
         routing_entry_id: str | None = None,
         ret_span: dict | None = None,
         canned_code: str | None = None,
+        visual_response: WeatherForecast | None = None,
     ) -> tuple[str, bool]:
         """Run post-mediation finalization: merge voice followup, store cache/turn/trace.
 
@@ -2121,6 +2129,15 @@ class OrchestratorAgent(BaseAgent):
                 task_context=task.context,
                 voice_followup=voice_followup_effective,
             )
+        if (
+            visual_response is not None
+            and self._display_adapter is not None
+            and len(classifications) == 1
+            and target_agent == routed_to == "climate-agent"
+            and not (has_error or canned_code or followup_question or skip_response_cache)
+            and speech.strip()
+        ):
+            self._display_delivery.submit(self._display_adapter, task.context, conversation_id, visual_response)
         return speech, voice_followup_effective
 
     async def _finalize_single_agent_response(
@@ -2152,6 +2169,7 @@ class OrchestratorAgent(BaseAgent):
         speech_source: str | None = None,
         localize_speech: bool = False,
         verify_unconfirmed: bool = False,
+        visual_response: WeatherForecast | None = None,
     ) -> tuple[str, bool]:
         """Run the shared single-agent / sequential-send finalization
         block: open the ``return`` span, mediate the agent speech,
@@ -2284,6 +2302,7 @@ class OrchestratorAgent(BaseAgent):
                 routing_entry_id=routing_entry_id,
                 ret_span=ret_span,
                 canned_code=canned_code,
+                visual_response=None if verify_unconfirmed else visual_response,
             )
 
     async def _run_pipeline(
@@ -3150,6 +3169,7 @@ class OrchestratorAgent(BaseAgent):
             if done:
                 sc.speech_source = speech_source_of(chunk_result.get("metadata"))
                 sc.verify_unconfirmed = verify_unconfirmed_of(chunk_result.get("metadata"))
+                sc.visual_response = visual_from_result(chunk_result)
             await _ensure_relay_decided()
             if not relay_state["enabled"] or not token:
                 return None
@@ -3535,6 +3555,7 @@ class OrchestratorAgent(BaseAgent):
         # path below. Recovered speech does not come from the streamed agent;
         # relayed tokens were already spoken.
         verify_unconfirmed = sc.verify_unconfirmed and not recovered and not sc.relayed_tokens
+        visual_response = None if recovered or sc.verify_unconfirmed else sc.visual_response
         # M-9: the streaming mediation branch requires a non-empty
         # personality. A reminder-only turn (no personality) falls through to
         # the blocking path, which appends the reminder to the agent's answer
@@ -3688,6 +3709,7 @@ class OrchestratorAgent(BaseAgent):
                     used_origin_context=used_origin_context,
                     routing_entry_id=prelude.routing_entry_id,
                     ret_span=ret_span,
+                    visual_response=None if mediation_failed else visual_response,
                 )
         else:
             # Existing blocking path. The mediation probe was already
@@ -3722,6 +3744,7 @@ class OrchestratorAgent(BaseAgent):
                     not recovered and not sc.relayed_tokens and sc.speech_source in TEMPLATE_SPEECH_SOURCES
                 ),
                 verify_unconfirmed=verify_unconfirmed,
+                visual_response=visual_response,
             )
 
         # Yield final done chunk; mediated_speech is only included when tokens

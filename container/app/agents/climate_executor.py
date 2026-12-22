@@ -22,6 +22,7 @@ from app.entity.naming import entity_display_name
 from app.entity.visibility import entity_is_visible, filter_visible_results
 from app.ha_client.history_query import execute_recorder_history_query
 from app.models.agent import TaskContext
+from app.models.visual import MAX_FORECAST_PERIODS, ForecastPeriod, parse_visual_response
 
 logger = logging.getLogger(__name__)
 
@@ -745,7 +746,7 @@ def _format_weather_forecast(forecasts: list[dict]) -> str:
     if not forecasts:
         return "No forecast data available."
     lines = []
-    for entry in forecasts[:7]:
+    for entry in forecasts[:MAX_FORECAST_PERIODS]:
         dt = entry.get("datetime", "")
         date_str = dt[:10] if len(dt) >= 10 else dt
         condition = entry.get("condition", "unknown")
@@ -940,6 +941,43 @@ async def _query_weather(
         }
 
 
+def _forecast_result(
+    entity_id: str,
+    friendly_name: str,
+    forecast_type: str,
+    forecasts: list[dict],
+    attributes: dict,
+    resolution_metadata: dict,
+) -> dict:
+    """Use the same HA readings for speech and display without fetching missing units."""
+    result = {
+        "success": True,
+        "entity_id": entity_id,
+        "new_state": None,
+        "speech": f"{friendly_name} forecast: {_format_weather_forecast(forecasts)}",
+        "cacheable": False,
+        "metadata": resolution_metadata,
+    }
+    # Only project known facts. Extra HA attributes must never become display instructions.
+    visual = parse_visual_response(
+        {
+            "kind": "weather_forecast",
+            "entity_id": entity_id,
+            "forecast_type": forecast_type,
+            "periods": [
+                {field: entry.get(field) for field in ForecastPeriod.model_fields}
+                for entry in forecasts[:MAX_FORECAST_PERIODS]
+            ],
+            "temperature_unit": attributes.get("temperature_unit"),
+            "precipitation_unit": attributes.get("precipitation_unit"),
+            "wind_speed_unit": attributes.get("wind_speed_unit"),
+        }
+    )
+    if visual is not None:
+        result["visual_response"] = visual.model_dump(mode="json", exclude_none=True)
+    return result
+
+
 async def _query_weather_forecast(
     entity_query: str,
     ha_client: Any,
@@ -989,24 +1027,12 @@ async def _query_weather_forecast(
         resp = await ha_client.call_service(
             "weather", "get_forecasts", entity_id, {"type": forecast_type}, return_response=True
         )
-        forecasts = []
-        if isinstance(resp, dict):
-            # HA returns {entity_id: {"forecast": [...]}}
-            entity_data = resp.get(entity_id, resp)
-            if isinstance(entity_data, dict):
-                forecasts = entity_data.get("forecast", [])
-            elif isinstance(entity_data, list):
-                forecasts = entity_data
+        # HA returns {entity_id: {"forecast": [...]}}. Some providers return the list directly for the entity.
+        entity_data = resp.get(entity_id, resp) if isinstance(resp, dict) else {}
+        attributes = entity_data if isinstance(entity_data, dict) else {}
+        forecasts = entity_data if isinstance(entity_data, list) else attributes.get("forecast", [])
         if forecasts:
-            speech = f"{friendly_name} forecast: {_format_weather_forecast(forecasts)}"
-            return {
-                "success": True,
-                "entity_id": entity_id,
-                "new_state": None,
-                "speech": speech,
-                "cacheable": False,
-                "metadata": resolution_metadata,
-            }
+            return _forecast_result(entity_id, friendly_name, forecast_type, forecasts, attributes, resolution_metadata)
         logger.warning(
             "weather.get_forecasts returned no forecast entries for %s (response keys: %s)",
             entity_id,
@@ -1021,17 +1047,12 @@ async def _query_weather_forecast(
     try:
         state_resp = await ha_client.get_state(entity_id)
         if state_resp:
-            forecast_attr = state_resp.get("attributes", {}).get("forecast", [])
+            attributes = state_resp.get("attributes", {})
+            forecast_attr = attributes.get("forecast", [])
             if forecast_attr:
-                speech = f"{friendly_name} forecast: {_format_weather_forecast(forecast_attr)}"
-                return {
-                    "success": True,
-                    "entity_id": entity_id,
-                    "new_state": None,
-                    "speech": speech,
-                    "cacheable": False,
-                    "metadata": resolution_metadata,
-                }
+                return _forecast_result(
+                    entity_id, friendly_name, forecast_type, forecast_attr, attributes, resolution_metadata
+                )
     except Exception:
         logger.warning("Fallback forecast query failed for %s", entity_id, exc_info=True)
 
