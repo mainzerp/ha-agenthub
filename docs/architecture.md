@@ -475,34 +475,28 @@ and spoken text agree.
 ### Conversation History Scope
 
 `ConversationManager` keeps the last `general.conversation_context_turns`
-exchanges per `(conversation_id, device_id)` in memory for 30 minutes, with
-DB fallback after a restart. Migration 58 adds `conversations.device_id`.
-Requests without a device see only unassigned history, including legacy rows.
-Admin history still groups all devices by the public conversation ID.
+exchanges per conversation, device, request user and speaker profile for
+30 minutes in memory. Migration 61 adds `conversations.history_scope`, the
+JSON pair of request user and profile. History and entity hints require the
+same device and pair on DB reload. Short-term context excludes legacy rows
+with no scope. Admin history still includes them and groups all devices by
+the public conversation ID.
 
-`OrchestratorAgent._run_pipeline` binds the device while processing each
-turn or stream step. The same scope covers recent entities, clarifying
-questions, sensitive-action approvals and automation confirmations. The
-transport, speaker lookup and enrollment keep the original conversation ID.
-User-level session memory remains independent of device scope.
-
-Each stored turn carries its wall-clock time (`ts`). The user
-turn carries `speaker_profile_id` when the voice speaker was identified
-(not persisted; turns restored from the DB have no speaker). The current
-request has priority over this history (`app/agents/turn_scope.py`):
-
-- **Speaker change.** Before classification the prelude peeks at the
-  speaker lookup (`PendingSpeakerLookup.peek_profile_id`, at most
-  `SPEAKER_SCOPE_WAIT_S` = 0.2 s and never past `voice.speaker_id.wait_ms`).
-  When the current speaker is identified and the most recent stored user
-  turn has a different identified speaker, every exchange of another
-  identified speaker is removed from the turns used for classification and
-  agent dispatch (`PipelinePreludeResult.lang_turns`), the anaphora hints
-  (`last_entities`) are cleared and a popped pending question no longer
-  counts for this turn (`pending_question`/`is_followup` cleared, not
-  re-armed). Turns without a speaker stay. Traced as a `turn_scope` span
-  (`speaker_changed`, `previous_speaker_profile_id`, `speaker_profile_id`, `dropped_turns`,
-  `kept_turns`, `dropped_pending_question`).
+- **Identity.** `OrchestratorAgent._run_pipeline` binds the owner during each
+  turn or stream step. Before reading approvals, questions, cache or history,
+  the foreground prelude allows up to 200 ms within `voice.speaker_id.wait_ms`
+  for a pending speaker match. If the lookup is still pending at the deadline,
+  a unique per-turn scope replaces the owner pair. Session memory skips both
+  search and indexing. A later match is diagnostic only. The same isolation
+  covers automation confirmations. The transport, speaker lookup and
+  enrollment keep the original conversation ID. Voice grants no permissions.
+- **Unknown speakers.** Missing IDs only match missing IDs. Two unidentified
+  speakers sharing the same conversation, device and account remain
+  indistinguishable. They cannot read an identified speaker's local history.
+- **Session memory.** With `memory.scope=user`, both ranked matches and
+  continuations also check the owner pair. Unidentified speakers require
+  the same device. A device-free account can recall its own legacy device-free
+  rows. Explicit `global` mode still shares session memory across users.
 - **Freshness.** The classifier adds the previous-agent hint only when the
   newest turn is at most `TURN_FRESH_SECONDS` (120 s) old or a clarifying
   question is pending; turns without `ts` count as fresh. Older history is
@@ -518,11 +512,13 @@ request has priority over this history (`app/agents/turn_scope.py`):
   side). It uses the original agent answer before mediation. Eligible sources
   are a general conversation without an action or a successful single weather
   read. Open questions, failures and device actions are excluded.
-- On a live classification, the same identified speaker on another device can
-  supply this context if both turns have matching HA user IDs or both omit
-  them. Conflicting linked accounts, missing identification, a fresh local
-  conversation and local clarifications prevent transfer. Identification uses
-  the existing bounded speaker peek. No voice match grants permissions.
+- On a live classification, the same identified speaker can resume a topic on
+  another device or in a new HA session on the same device. The latter requires
+  two known, distinct conversation IDs and no turns in the destination session.
+  HA user IDs must match or both be absent. Conflicting linked accounts,
+  missing identification, fresh local history and pending clarifications prevent
+  transfer. Identification uses the existing bounded speaker peek. No voice
+  match grants permissions.
 - The classifier alone receives the prior exchange. `prompts/speaker_topic.txt`
   asks it to mark a continuation with `[TOPIC]` and produce a self-contained
   task. A marked result must be a single general or climate request. For the
@@ -533,8 +529,8 @@ request has priority over this history (`app/agents/turn_scope.py`):
 ### Satellite device context
 
 - The HA bridge shares an in-flight turn for up to 250 ms when caller-supplied
-  conversation ID, trimmed text and device ID match. Missing device IDs match
-  only other missing IDs. See [conversation scope](#conversation-history-scope).
+  conversation ID, trimmed text, device ID and HA user ID match. Missing IDs
+  match only other missing IDs. See [conversation scope](#conversation-history-scope).
 - The container caches device links for visible `assist_satellite` and
   `media_player` entities during the regular HA entity registry refresh.
   Named timer targets reuse the cached device ID when present. Announcement
@@ -871,15 +867,13 @@ Optional; off by default (`voice.speaker_id.enabled`). Flow:
    enrollment turns never reach the commit and record nothing.
 4. The conversation turn for the same `conversation_id` (the bridge sends
    the same chat-session id) starts a speaker lookup in the orchestrator
-   prelude (`PendingSpeakerLookup`), concurrently with memory search and
-   classification. The lookup waits for the result in the background
-   (hard cap 5 s); at dispatch the turn uses a finished lookup at once,
-   otherwise blocks at most the rest of `voice.speaker_id.wait_ms`
-   (counted from the lookup start) and then cancels it (`timeout`).
-   Before classification the prelude peeks at the result to detect a
-   speaker change (see [Conversation History Scope](#conversation-history-scope)).
-   Only `identified` attaches `TaskContext.speaker` (for every agent);
-   only agents that opt in with `_receives_speaker_context = True`
+   prelude (`PendingSpeakerLookup`) before any pending action or history read.
+   The [conversation scope](#conversation-history-scope) uses an early peek.
+   The lookup can continue in the background for tracing (hard cap 5 s).
+   At dispatch the turn waits at most the remainder of `voice.speaker_id.wait_ms`
+   from lookup start and cancels an unfinished lookup (`timeout`).
+   Only a timely `identified` result provides `TaskContext.speaker` to agents.
+   Only agents that opt in with `_receives_speaker_context = True`
    (`GeneralAgent`, `TimerAgent`) get the prompt line
    `Speaker: "<name>" (identified by voice recognition; ...)` (name sanitized
    as untrusted text; it tells the agent to use the name naturally, not to
@@ -1326,7 +1320,7 @@ Session memory gives the General Agent semantic recall of past conversations ("w
 
 - **Component** -- `MemoryService` (orchestrator-owned, no LLM call at query time) with `MemoryRepository` (relational metadata in the main DB) and a dedicated `SessionMemoryVectorStore` (sqlite-vec sidecar DB `session_memory.db`).
 - **Write path** -- `ConversationManager.store_turn` embeds each stored turn (raw text from `conversations`) fire-and-forget under the turn's personalization identity (request user, else a voice-identified speaker's linked HA user; see [Speaker Identification](#speaker-identification-voice-turns)); per-turn vectors go to the vec store, session rollup metadata to `memory_sessions`/`memory_turns` (deterministic digest summary, no LLM summarization).
-- **Read path** -- on cache-missed requests the orchestrator runs the memory search as a parallel prelude task (overlapped with classification). Matches are grouped per session (the current session is excluded -- its turns are already in the live context -- and sessions whose best-matched text duplicates a higher-ranked session are dropped), filtered by `memory.similarity_threshold` and `memory.scope` (per-user or global, keyed by the personalization identity; rows without a user form an anonymous bucket), and attached to `TaskContext.memory_context`.
+- **Read path** -- on cache-missed requests the orchestrator runs the memory search as a parallel prelude task (overlapped with classification). Matches are grouped per session (the current session is excluded -- its turns are already in the live context -- and sessions whose best-matched text duplicates a higher-ranked session are dropped), filtered by `memory.similarity_threshold` and `memory.scope` (global or per-user with [conversation ownership checks](#conversation-history-scope)), and attached to `TaskContext.memory_context`.
 - **Injection** -- the General Agent appends matches to its system prompt (after the byte-stable static head) as score-annotated context: recall questions about past conversations are answered from this content; otherwise it is background only, never a basis for actions. For the top cross-session match, up to `memory.max_continuation_turns` turn pairs of the old session are copied into the context; the old session is never modified or reactivated.
 - **Tracing** -- a turn that skips the search (AI-task turns) records a `memory_retrieval` span with `skipped: true` and `skip_reason: "stateless_task"`; otherwise the `memory_retrieval` span lists each match (`conversation_id`, `session_id`, `turn_id`, `similarity`, `last_turn_at`, a single-line snippet of at most 150 characters, `continuation_count`, `attached`; at most 10 entries, truncated in the producer and still trace-sanitized) together with `scope` and `search_user_id`; snippets are redacted on the full text before truncation; `attached` is true only when the matches were placed in the task context (false for timed-out or abandoned searches).
 - **Wait modes** -- `blocking` (default, waits up to `memory.wait_timeout_ms`; `best_effort` rarely lands a match with cached routing or fast LLM providers) or `best_effort` (zero added latency).

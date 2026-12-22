@@ -4,13 +4,37 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-22 — Resume recent topics across Assist sessions
+
+Assist can start a new conversation on the same Show before the speaker has
+finished a topic. Reuse the five-minute [speaker topic](../docs/architecture.md#cross-device-topics)
+for a new empty session. The classifier decides relevance. Keeping actions
+and approvals in their original session avoids carrying over device commands.
+
+## 2026-12-22 — Bind conversational state before reading pending actions
+
+Different speakers can use the same device, account and conversation ID.
+Bind both the request account and the early speaker match before checking
+pending state so another user cannot consume a clarification or approval.
+Keep the owner fixed through streaming and persistence. Legacy turns lack
+reliable speaker attribution, so exclude them from short-term context.
+See [conversation history](../docs/architecture.md#conversation-history-scope).
+
+## 2026-12-22 — Narrow satellite scope
+
+At the owner's request, remove quiet hours and night profiles (DASH-07),
+sensor and room summary cards (DSP-07) and open door and window cards
+(DSP-08) from the [satellite plan](satellites.md).
+
 ## 2026-12-22 — Separate native display data from speech
 
 Reuse executed forecast data so a visual reply needs no extra model call or
 weather lookup. Keep delivery asynchronous and restrict it to the originating
 HA device so slow displays cannot delay speech or leak replies to other rooms.
-Defer the Echo adapter until the [upstream card service](https://github.com/Gamer92000/echo-dot-assist/pull/177)
-can be verified on a supported build. See [visual responses](../docs/architecture.md#visual-responses).
+Wait for Echo Dot Assist to release [native cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
+before building an adapter (DSP-03). The proposed interface may change.
+Reassess whether an adapter is needed against the released version.
+See [visual responses](../docs/architecture.md#visual-responses).
 
 ## 2026-12-22 — Skip further COM work
 

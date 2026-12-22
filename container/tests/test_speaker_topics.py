@@ -15,10 +15,18 @@ def _ctx(device="left", **kwargs):
     return TaskContext(source="ha", device_id=device, **kwargs)
 
 
-def _record(topics, *, agent="general-agent", action=None, complete=True, **kwargs):
+def _record(topics, *, agent="general-agent", action=None, complete=True, conversation_id=None, **kwargs):
     speaker = SpeakerContext(status="identified", profile_id=3, name="Alice", ha_user_id="owner")
     ctx = _ctx(speaker=speaker, **kwargs)
-    topics.record(ctx, "Prior topic", "Prior answer", agent_id=agent, action=action, complete=complete)
+    topics.record(
+        ctx,
+        "Prior topic",
+        "Prior answer",
+        agent_id=agent,
+        action=action,
+        complete=complete,
+        conversation_id=conversation_id,
+    )
 
 
 @pytest.mark.parametrize("profile", [None, 4, True, "3"])
@@ -45,7 +53,30 @@ async def test_voice_account_conflicts_and_unidentified_source():
     assert await topics.lookup(_ctx("right", user_id="other"), lookup, []) is None
 
 
-async def test_only_different_ha_device_and_no_local_followup():
+async def test_same_device_requires_distinct_known_sessions_and_no_local_turns():
+    topics = SpeakerTopics()
+    lookup = AsyncMock()
+    lookup.peek_profile_id.return_value = 3
+    lookup.wait_ha_user_id.return_value = "owner"
+    ctx = _ctx(user_id="owner")
+    _record(topics, user_id="owner")
+    assert await topics.lookup(ctx, lookup, [], conversation_id="new") is None
+    _record(topics, user_id="owner", conversation_id="old")
+    for cid in (None, "", "old"):
+        assert await topics.lookup(ctx, lookup, [], conversation_id=cid) is None
+    for ts in (time.time(), time.time() - 180):
+        assert await topics.lookup(ctx, lookup, [{"ts": ts}], conversation_id="new") is None
+    hint = await topics.lookup(ctx, lookup, [], conversation_id="new")
+    assert (hint.question, hint.answer) == ("Prior topic", "Prior answer")
+    assert await topics.lookup(_ctx(user_id="other"), lookup, [], conversation_id="new") is None
+    assert await topics.lookup(_ctx(), lookup, [], conversation_id="new") is None
+    lookup.peek_profile_id.return_value = 4
+    assert await topics.lookup(ctx, lookup, [], conversation_id="new") is None
+    lookup.peek_profile_id.return_value = None
+    assert await topics.lookup(ctx, lookup, [], conversation_id="new") is None
+
+
+async def test_no_local_followup_or_missing_device():
     topics = SpeakerTopics()
     _record(topics)
     lookup = AsyncMock()

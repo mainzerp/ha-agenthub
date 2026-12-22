@@ -2067,10 +2067,10 @@ class TestCacheValidatorAuditRepository:
 
 
 class TestSatelliteProfilesSchema:
-    async def test_latest_schema_version_is_60(self):
+    async def test_latest_schema_version_is_61(self):
         from app.db.schema._migrations import LATEST_SCHEMA_VERSION
 
-        assert LATEST_SCHEMA_VERSION == 60
+        assert LATEST_SCHEMA_VERSION == 61
 
     async def test_migration_59_creates_table_and_can_run_twice(self):
         from app.db.schema._migrations import _migrate_to_59

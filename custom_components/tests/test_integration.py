@@ -2566,7 +2566,32 @@ class TestBridgeWaiterOwnership:
         user_input.text = "turn on the light"
         user_input.language = "en"
         user_input.device_id = None
+        user_input.context.user_id = None
         return user_input
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("second_user", ["alice", "bob", None])
+    async def test_coalescing_respects_ha_user(self, second_user):
+        entity = self._make_entity()
+        first, second = self._user_input(), self._user_input()
+        first.device_id = second.device_id = "kitchen"
+        first.context.user_id = "alice"
+        second.context.user_id = second_user
+
+        async def _bridge(user_input, _chat_log):
+            await asyncio.sleep(0)
+            return user_input.context.user_id
+
+        entity._async_bridge_to_container = AsyncMock(side_effect=_bridge)
+        results = await asyncio.gather(
+            entity._async_handle_message(first, _FakeChatLog()),
+            entity._async_handle_message(second, _FakeChatLog()),
+        )
+        assert results == ["alice", second_user]
+        assert entity._async_bridge_to_container.await_count == (
+            1 if second_user == "alice" else 2
+        )
+        assert not entity._inflight_bridge
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

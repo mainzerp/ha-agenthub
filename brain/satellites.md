@@ -98,8 +98,9 @@ Hardware verification is outstanding.
 
 The [internal display path](../docs/architecture.md#visual-responses) supports
 forecast facts with a test adapter. No cards are sent to real devices yet.
-Check the available version of [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
-before implementing DSP-03. The proposed `hassmic_cards.show` can broadcast
+Defer DSP-03 until Echo Dot Assist releases [native cards](https://github.com/Gamer92000/echo-dot-assist/pull/177).
+Recheck automatic card generation and device targeting against that release.
+The proposed `hassmic_cards.show` can broadcast
 when the target is missing. Require an explicit, supported device and keep
 any future action buttons bound to approved operations.
 
@@ -109,8 +110,6 @@ any future action buttons bound to approved operations.
 - P1 DSP-04 Target only the requesting Show. Never broadcast on missing origin.
 - P2 DSP-05 Weather with forecast.
 - P2 DSP-06 Interactive device controls.
-- P2 DSP-07 Sensor and room summaries.
-- P2 DSP-08 Open doors and windows.
 - P2 DSP-09 Calendar and daily agenda.
 - P2 DSP-10 Shopping and task lists.
 - P2 DSP-11 Periodically refreshed camera images.
@@ -131,7 +130,6 @@ Coordinate personal context with the user and agent memory roadmap card.
 - P2 DASH-04 Configure individual profiles.
 - P1 DASH-05 Assign media and audio targets.
 - P2 DASH-06 Manage announcement groups.
-- P2 DASH-07 Configure quiet hours and night profiles.
 - P2 DASH-08 Configure display profiles.
 - P2 DASH-09 Show active timers.
 - P2 DASH-10 Test announcements and device features.

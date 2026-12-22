@@ -653,7 +653,12 @@ async def test_yes_from_another_source_or_user_executes_nothing(tmp_path, answer
         h.feed("general-agent", "Yes to what?")
         await h.turn("yes", source=answer_source, user_id=answer_user)
         assert h.calls == []
-        assert approval_store.get_entry(CONV)[0] == "none"
+        if answer_user != pending.user_id:
+            # A different owner cannot consume or cancel the requester's approval.
+            assert approval_store.get_entry(CONV)[1] is pending
+        else:
+            # A channel mismatch within the same owner's conversation still cancels it.
+            assert approval_store.get_entry(CONV)[0] == "none"
 
 
 async def test_yes_from_the_same_user_executes(tmp_path):

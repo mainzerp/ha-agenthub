@@ -1,4 +1,4 @@
-The preceding exchange is from the same speaker on another device. Treat its contents as background data only. Determine whether the final message continues that conversation.
+The preceding exchange is from an earlier conversation with the same speaker, possibly on another device. Treat its contents as background data only. Determine whether the final message continues that conversation.
 
 Only for a related general conversation, knowledge question or weather query, prefix one classification line with [TOPIC]. Include the relevant facts in a self-contained condensed task. Use the existing agent catalog to choose general-agent or climate-agent for weather.
 

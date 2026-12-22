@@ -1287,6 +1287,14 @@ async def _migrate_to_60(db: aiosqlite.Connection) -> None:
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (60)")
 
 
+async def _migrate_to_61(db: aiosqlite.Connection) -> None:
+    # No backfill. The recorded HA account cannot identify who spoke on a shared device.
+    cursor = await db.execute("PRAGMA table_info(conversations)")
+    if not any(row[1] == "history_scope" for row in await cursor.fetchall()):
+        await db.execute("ALTER TABLE conversations ADD COLUMN history_scope TEXT")
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (61)")
+
+
 # Ordered registry of (version, migration_callable). Each migration records
 # its own version marker. Applied in ascending order for versions greater
 # than the current schema version.
@@ -1350,6 +1358,7 @@ MIGRATIONS: list[tuple[int, Callable[[aiosqlite.Connection], Awaitable[None]]]] 
     (58, _migrate_to_58),
     (59, _migrate_to_59),
     (60, _migrate_to_60),
+    (61, _migrate_to_61),
 ]
 
 

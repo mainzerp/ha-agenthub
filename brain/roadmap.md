@@ -6,6 +6,15 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
+- Satellites 6/7 — Native display integration · priority: P1 · area: integration
+  DSP-03 is on hold until Echo Dot Assist releases [native cards](https://github.com/Gamer92000/echo-dot-assist/pull/177).
+  Then check the released interface and whether AgentHub still needs an adapter.
+  `a0e4f5d` keeps [forecast data](../docs/architecture.md#visual-responses)
+  separate from speech (DSP-01/02/04/17). From `container`, run
+  `python -m pytest tests/test_visual_response_pipeline.py -q`.
+  Hardware check pending with two Shows. Only the requesting Show should
+  display the forecast. Speech must survive display failure.
+
 - Tech-debt and stability hardening · priority: P1 · area: core
   Outcome: daily-driver reliability protected; known debt burned down.
   Includes the legacy `agent-assist` identifier removal tracked in `TODO.md`.
@@ -153,14 +162,18 @@ Live pipeline in board format — headings are columns, cards are
   request from a different Show targeting that same idle speaker. Confirm
   artwork, track changes and return to the music page after a question on
   the playing Show. Check the actual target in the trace if they differ.
-- Satellites 6/7 — Native display integration · priority: P1 · area: integration
-  DSP-01/02/04/17 carry [forecast data](../docs/architecture.md#visual-responses)
-  separately from speech to a test adapter. From `container`, run
-  `python -m pytest tests/test_visual_response_pipeline.py -q`.
-  Next, verify single-device support for [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177)
-  before implementing DSP-03. Hardware check pending with two Shows. Only the
-  requesting Show should display the forecast. Speech must survive display failure.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
+  MEM-05 isolates [conversation history](../docs/architecture.md#conversation-history-scope)
+  by account and speaker. From `container`, run
+  `python -m pytest tests/test_conversation_identity.py tests/test_conversation_identity_pipeline.py tests/test_memory_identity_scope.py -q`.
+  Hardware check pending. On one Show, ask a private question as a recognized
+  speaker. Try a follow-up as another speaker and as an unknown guest. Neither
+  should receive the first speaker's answer or pending question. Repeat after restart.
+  MEM-03 resumes a recent informational topic in a new, empty session on the
+  same Show. From `container`, run `python -m pytest tests/test_speaker_topics.py tests/test_voice_orchestrator.py -q`.
+  Hardware check pending. Ask about weather in a named city, let Assist close
+  the session, then ask about tomorrow within five minutes. Check the city
+  and different conversation IDs in the trace. Repeat as a different speaker.
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
   on two Shows with a weather question and a different day in the second room.
   Repeat with an unknown speaker and after five minutes. Verify no carryover

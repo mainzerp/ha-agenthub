@@ -1176,6 +1176,11 @@ class PendingSpeakerLookup:
         ha_user_id = result.get("ha_user_id")
         return str(ha_user_id) if ha_user_id else None
 
+    @property
+    def pending(self) -> bool:
+        """Distinguish a missed identity deadline from a completed unknown match."""
+        return not self._lookup.done()
+
     async def peek_profile_id(self, max_wait_s: float) -> int | None:
         """Profile id of an ``identified`` result for the routing scope, else None.
 

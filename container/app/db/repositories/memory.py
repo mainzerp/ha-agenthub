@@ -10,9 +10,35 @@ never duplicated here -- it is fetched by joining ``conversations`` on
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from app.db.schema import get_db_read, get_db_write
+
+
+@dataclass(frozen=True, slots=True)
+class RecallIdentity:
+    """The request's history boundary, independent of the personalization user."""
+
+    history_scope: str
+    device_id: str | None
+    has_speaker: bool
+    user_id: str | None
+
+
+def _recall_filter(identity: RecallIdentity | None) -> tuple[str, tuple[str | None, ...]]:
+    """Constrain both ranked hits and continuation rows before fetching their text."""
+    if identity is None:
+        return "", ()
+    if identity.has_speaker:
+        return " AND c.history_scope = ?", (identity.history_scope,)
+    if identity.device_id is not None:
+        return " AND c.history_scope = ? AND c.device_id = ?", (identity.history_scope, identity.device_id)
+    # Only an account without a device can recall its own legacy non-device rows.
+    return (
+        " AND c.device_id IS NULL AND (c.history_scope = ? OR (c.history_scope IS NULL AND c.user_id = ?))",
+        (identity.history_scope, identity.user_id),
+    )
 
 
 class MemoryRepository:
@@ -93,8 +119,11 @@ class MemoryRepository:
             )
 
     @staticmethod
-    async def get_session_turns(conversation_id: str) -> list[dict[str, Any]]:
-        """Return all turns of a session (oldest first) with text joined from conversations."""
+    async def get_session_turns(
+        conversation_id: str, *, identity: RecallIdentity | None = None
+    ) -> list[dict[str, Any]]:
+        """Return matching turns of a session, oldest first."""
+        clause, params = _recall_filter(identity)
         async with get_db_read() as db:
             cursor = await db.execute(
                 "SELECT t.id AS turn_id, t.conversation_row_id, t.user_id, t.created_at, "
@@ -102,17 +131,18 @@ class MemoryRepository:
                 "FROM memory_turns t "
                 "JOIN memory_sessions s ON s.id = t.session_id "
                 "JOIN conversations c ON c.id = t.conversation_row_id "
-                "WHERE s.conversation_id = ? "
+                f"WHERE s.conversation_id = ?{clause} "
                 "ORDER BY t.created_at, t.id",
-                (conversation_id,),
+                (conversation_id, *params),
             )
             return [dict(row) for row in await cursor.fetchall()]
 
     @staticmethod
-    async def get_turns_by_ids(turn_ids: list[int]) -> list[dict[str, Any]]:
+    async def get_turns_by_ids(turn_ids: list[int], *, identity: RecallIdentity | None = None) -> list[dict[str, Any]]:
         """Fetch turn + session metadata and turn text for k-NN result ids."""
         if not turn_ids:
             return []
+        clause, params = _recall_filter(identity)
         placeholders = ", ".join("?" for _ in turn_ids)
         async with get_db_read() as db:
             cursor = await db.execute(
@@ -122,8 +152,8 @@ class MemoryRepository:
                 "FROM memory_turns t "
                 "JOIN memory_sessions s ON s.id = t.session_id "
                 "JOIN conversations c ON c.id = t.conversation_row_id "
-                f"WHERE t.id IN ({placeholders})",
-                [int(turn_id) for turn_id in turn_ids],
+                f"WHERE t.id IN ({placeholders}){clause}",
+                [*(int(turn_id) for turn_id in turn_ids), *params],
             )
             return [dict(row) for row in await cursor.fetchall()]
 

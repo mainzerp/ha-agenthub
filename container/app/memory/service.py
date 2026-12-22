@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.cache.embedding import get_embedding_engine
+from app.db.repositories.memory import RecallIdentity
 from app.db.repositories.settings import _settings_float, _settings_int
 from app.db.repository import MemoryRepository, SettingsRepository
 from app.memory.vector_store import SessionMemoryVectorStore, get_memory_vector_store
@@ -63,6 +64,22 @@ class MemoryMatch:
     last_turn_at: int | None = None
     user_id: str | None = None
     turn_id: int | None = None
+
+
+def _recall_identity(scope: str) -> RecallIdentity | None:
+    """Freeze one boundary for the whole search, including continuation turns."""
+    # Import lazily because agent registration imports the memory service.
+    from app.agents.conversation_scope import current_device_id, current_identity, history_scope
+
+    identity = current_identity()
+    if scope == "global" or identity is None:
+        return None
+    return RecallIdentity(
+        history_scope=history_scope(),
+        device_id=current_device_id(),
+        has_speaker=identity.speaker_profile_id is not None,
+        user_id=identity.user_id,
+    )
 
 
 class MemoryService:
@@ -147,6 +164,8 @@ class MemoryService:
             scope = str(raw_scope or _DEFAULT_SCOPE).strip().lower()
             if scope not in ("user", "global"):
                 scope = _DEFAULT_SCOPE
+            identity = _recall_identity(scope)
+            filters = {"identity": identity} if identity is not None else {}
             if search_info is not None:
                 search_info["scope"] = scope
             threshold = await _settings_float("memory.similarity_threshold", default=_DEFAULT_SIMILARITY_THRESHOLD)
@@ -162,7 +181,7 @@ class MemoryService:
             hits = await store.search_async(vector, max(8, max_matches * 3))
             if not hits:
                 return []
-            rows = await MemoryRepository.get_turns_by_ids([turn_id for turn_id, _ in hits])
+            rows = await MemoryRepository.get_turns_by_ids([turn_id for turn_id, _ in hits], **filters)
             rows_by_id = {int(row["turn_id"]): row for row in rows}
 
             candidates: list[tuple[float, dict[str, Any]]] = []
@@ -218,7 +237,7 @@ class MemoryService:
                 # session -- the matched session's recent turns are copied
                 # read-only into the injected context.
                 if rank == 0 and max_continuation > 0 and row["conversation_id"] != current_conversation_id:
-                    session_turns = await MemoryRepository.get_session_turns(row["conversation_id"])
+                    session_turns = await MemoryRepository.get_session_turns(row["conversation_id"], **filters)
                     # One conversation id (e.g. a shared satellite) can hold
                     # turns indexed under different people and anonymous
                     # turns: copy only the turns this caller may see.

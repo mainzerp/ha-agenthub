@@ -18,6 +18,7 @@ import app.llm.client  # noqa: E402,F401 -- force module load for patch targets
 from app.agents.actionable import LightAgent, SecurityAgent  # noqa: E402
 from app.agents.base import BaseAgent  # noqa: E402
 from app.agents.calendar import CalendarAgent  # noqa: E402
+from app.agents.conversation_scope import ConversationIdentity, conversation_identity  # noqa: E402
 from app.agents.custom_loader import DynamicAgent  # noqa: E402
 from app.agents.general import GeneralAgent  # noqa: E402
 from app.agents.lists import ListsAgent  # noqa: E402
@@ -375,8 +376,12 @@ class TestOrchestratorSpeakerAttach:
         assert captured[0].context.user_id == "ha-owner"
 
     @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize(
+        ("device", "first_user", "second_user"),
+        [("right", None, None), ("left", "one", "one"), ("left", "one", "two"), ("left", "one", None)],
+    )
     async def test_topic_across_devices_uses_one_classifier_and_keeps_history_local(
-        self, speaker_service, voice_enabled, streaming, monkeypatch
+        self, speaker_service, voice_enabled, streaming, monkeypatch, device, first_user, second_user
     ):
         orch, dispatcher = _make_orchestrator()
         monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
@@ -386,14 +391,25 @@ class TestOrchestratorSpeakerAttach:
         classify = AsyncMock(return_value="general-agent (95%): What is the forecast for Berlin tomorrow?")
         monkeypatch.setattr("app.llm.client.complete", classify)
         dispatcher.dispatch.return_value = {"speech": "Expect sunshine in Berlin."}
-        _resolved(speaker_service, "first", _IDENTIFIED)
-        first = make_ingress_task("Weather in Berlin tomorrow?", "first", TaskContext(source="ha", device_id="left"))
+        # An unlinked profile lets us test the HA account check independently of voice linkage.
+        speaker = {**_IDENTIFIED, "ha_user_id": None} if first_user else _IDENTIFIED
+        _resolved(speaker_service, "first", speaker)
+        first = make_ingress_task(
+            "Weather in Berlin tomorrow?", "first", TaskContext(source="ha", device_id="left", user_id=first_user)
+        )
         await orch.handle_task(first)
         orch._cache_manager.store_routing.reset_mock()
         classify.reset_mock()
-        classify.return_value = "[TOPIC] general-agent (95%): Forecast for Berlin the day after tomorrow?"
-        _resolved(speaker_service, "second", _IDENTIFIED)
-        second = make_ingress_task("And the day after?", "second", TaskContext(source="ha", device_id="right"))
+        same_user = first_user == second_user
+        classify.return_value = (
+            "[TOPIC] general-agent (95%): Forecast for Berlin the day after tomorrow?"
+            if same_user
+            else "general-agent (95%): And the day after?"
+        )
+        _resolved(speaker_service, "second", speaker)
+        second = make_ingress_task(
+            "And the day after?", "second", TaskContext(source="ha", device_id=device, user_id=second_user)
+        )
         captured = []
 
         async def mock_stream(request):
@@ -408,14 +424,17 @@ class TestOrchestratorSpeakerAttach:
         else:
             await orch.handle_task(second)
             dispatched = dispatcher.dispatch.call_args.args[0].params["task"]
-        assert "Expect sunshine in Berlin." in str(classify.await_args_list[0])
-        assert "Berlin" in dispatched.description
-        assert dispatched.context.topic_continuation
-        assert dispatched.context.device_id == "right"
+        messages = _classify_messages(classify)
+        assert ("Expect sunshine in Berlin." in str(messages)) == same_user
+        assert ("Berlin" in dispatched.description) == same_user
+        assert bool(dispatched.context.topic_continuation) == same_user
+        assert dispatched.context.device_id == device
+        assert dispatched.context.user_id == second_user
         assert not dispatched.context.pending_question
         assert not dispatched.context.conversation_turns
         assert not dispatched.context.last_entities
-        orch._cache_manager.store_routing.assert_not_called()
+        if same_user:
+            orch._cache_manager.store_routing.assert_not_called()
 
     @pytest.mark.parametrize("marked", [False, True])
     async def test_cross_room_topic_does_not_authorize_an_action(
@@ -570,9 +589,12 @@ def _classify_messages(mock_complete: AsyncMock) -> list[dict]:
 @pytest.mark.usefixtures("_mock_conversation_repo")
 class TestSpeakerChangeScope:
     async def _seed_other_speaker_turns(self, orch: OrchestratorAgent, conversation_id: str, profile_id: int):
-        await orch._conversation_manager.store_turn(
-            conversation_id, "turn on the fan", "There is no fan.", "general-agent", speaker_profile_id=profile_id
-        )
+        owner = ConversationIdentity("u1")
+        owner.speaker_profile_id = profile_id
+        with conversation_identity(owner):
+            await orch._conversation_manager.store_turn(
+                conversation_id, "turn on the fan", "There is no fan.", "general-agent", speaker_profile_id=profile_id
+            )
 
     @patch("app.agents.orchestrator.SettingsRepository")
     @patch("app.agents.orchestrator.track_request", new_callable=AsyncMock)
@@ -615,10 +637,62 @@ class TestSpeakerChangeScope:
         dispatched = dispatcher.dispatch.call_args.args[0].params["task"]
         assert dispatched.context.conversation_turns[0]["content"] == "turn on the fan"
 
+    @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize("late", [False, True])
+    async def test_unidentified_turn_never_reuses_private_context(
+        self, speaker_service, voice_enabled, monkeypatch, streaming, late
+    ):
+        orch, dispatcher = _make_orchestrator()
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        classify = AsyncMock(return_value="general-agent (95%): What next?")
+        monkeypatch.setattr("app.llm.client.complete", classify)
+        owner = ConversationIdentity("u1")
+        owner.speaker_profile_id = 4
+        with conversation_identity(owner):
+            await self._seed_other_speaker_turns(orch, "shared", profile_id=4)
+            orch._conversation_manager.set_pending_question("shared", "Which fan?", "general-agent")
+        if late:
+            # The match misses the privacy deadline but is ready when dispatch joins.
+            _resolved(speaker_service, "shared", _IDENTIFIED)
+            monkeypatch.setattr("app.agents.orchestrator.SPEAKER_SCOPE_WAIT_S", 0.0)
+        else:
+            _resolved(speaker_service, "shared", make_result("unknown", duration_s=2.0))
+        task = make_ingress_task("What next?", "shared", TaskContext(language="en", user_id="u1", source="ha"))
+        captured = []
+
+        async def stream(request):
+            captured.append(request.params["task"])
+            yield {"token": "Answer.", "done": True}
+
+        if streaming:
+            dispatcher.dispatch_stream = stream
+            chunks = [c async for c in orch.handle_task_stream(task)]
+            assert chunks[-1]["done"]
+            dispatched = captured[0]
+        else:
+            await orch.handle_task(task)
+            dispatched = dispatcher.dispatch.call_args.args[0].params["task"]
+        assert "turn on the fan" not in str(_classify_messages(classify))
+        assert dispatched.context.speaker is None
+        assert not dispatched.context.conversation_turns
+        assert not dispatched.context.pending_question
+        assert not speaker_service.store.has("shared")
+        if late:
+            with conversation_identity(ConversationIdentity("u1")):
+                assert await orch._conversation_manager.get_turns("shared") == []
+        with conversation_identity(owner):
+            assert orch._conversation_manager.has_pending_question("shared")
+
     async def test_speaker_change_drops_pending_question_and_traces(self, speaker_service, voice_enabled):
         orch, _ = _make_orchestrator()
         await self._seed_other_speaker_turns(orch, "conv-sc3", profile_id=7)
-        turns = await orch._conversation_manager.get_turns("conv-sc3")
+        owner = ConversationIdentity("u1")
+        owner.speaker_profile_id = 7
+        with conversation_identity(owner):
+            turns = await orch._conversation_manager.get_turns("conv-sc3")
         orch._conversation_manager.set_pending_question("conv-sc3", "Which fan?", "general-agent")
         orch._conversation_manager.pop_pending_question("conv-sc3")
         _resolved(speaker_service, "conv-sc3", _IDENTIFIED)

@@ -115,7 +115,7 @@ class _WsNotDeliveredError(Exception):
     """
 
 
-_BridgeKey = tuple[str, str, str]
+_BridgeKey = tuple[str, str, str, str | None]
 
 
 @dataclass(slots=True)
@@ -634,9 +634,9 @@ class HaAgentHubConversationEntity(
         run *outside* the lock to avoid serializing fallback traffic
         behind a hung WS send.
 
-        Duplicate invocations with the same ``conversation_id``, ``device_id``
-        and user text share one WebSocket/REST round-trip. Missing device ids
-        match only other missing device ids. Coalesced duplicates share
+        Duplicate invocations with the same conversation, device, HA user
+        and text share one WebSocket/REST round-trip. Missing identifiers
+        match only other missing identifiers. Coalesced duplicates share
         the first invocation's ``chat_log`` (same conversation_id by
         construction), so streamed content lands in that chat log. A
         coalesced caller's own chat-log copy stays unchanged; HA core
@@ -662,7 +662,8 @@ class HaAgentHubConversationEntity(
             )
             # The coalescing key uses the caller-supplied id: duplicate
             # invocations without an id get distinct HA session ids.
-            key = (cid, text, device_id or "")
+            user_id = self._resolve_origin_context(user_input).get("user_id")
+            key = (cid, text, device_id or "", user_id)
 
             async with self._coalesce_lock:
                 if getattr(self, "_bridge_shutdown", False):
@@ -688,7 +689,7 @@ class HaAgentHubConversationEntity(
                 state.waiters += 1
             if state is existing:
                 logger.info(
-                    "HA-AgentHub: coalescing duplicate request (same conversation, text and device) onto in-flight bridge"
+                    "HA-AgentHub: coalescing duplicate request for the same conversation, text, device and user"
                 )
             try:
                 # A pipeline cancellation only removes this waiter. The

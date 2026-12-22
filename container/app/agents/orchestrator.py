@@ -23,7 +23,12 @@ from app.agents.cache_orchestrator import CacheOrchestrator
 from app.agents.cancel_speech import generate_cancel_speech
 from app.agents.classification_engine import ClassificationEngine, _RecoverableClassificationError
 from app.agents.conversation_manager import ConversationManager, extract_resolved_entities
-from app.agents.conversation_scope import conversation_device
+from app.agents.conversation_scope import (
+    ConversationIdentity,
+    conversation_device,
+    conversation_identity,
+    current_identity,
+)
 from app.agents.decorator import agent
 from app.agents.dispatch_manager import (
     _CANNED_ACTION_UNCONFIRMED_SPEECH,
@@ -1470,6 +1475,52 @@ class OrchestratorAgent(BaseAgent):
                 used_origin_context=False,
             )
 
+        # Freeze the owner before even peeking at a pending approval or question.
+        # The same bounded lookup supplies the later speaker trace. All exits,
+        # including a cache hit and cancellation during the peek, release it.
+        speaker_lookup = start_speaker_lookup(task, conversation_id, span_collector)
+        try:
+            identity = current_identity()
+            if identity is not None and speaker_lookup is not None:
+                identity.speaker_profile_id = await speaker_lookup.peek_profile_id(SPEAKER_SCOPE_WAIT_S)
+                if identity.speaker_profile_id is None and speaker_lookup.pending:
+                    identity.isolate()
+            return await self._run_foreground_prelude(
+                task,
+                conversation_id,
+                context_language,
+                speaker_lookup,
+                pre_classified=pre_classified,
+                classify_reason=classify_reason,
+                allow_classify_cache_lookup=allow_classify_cache_lookup,
+                extended_metadata=extended_metadata,
+                publish_events=publish_events,
+                filler_slot=filler_slot,
+            )
+        finally:
+            await _cancel_speaker_lookup(speaker_lookup)
+
+    async def _run_foreground_prelude(
+        self,
+        task: IngressTask,
+        conversation_id: str,
+        context_language: str,
+        speaker_lookup: PendingSpeakerLookup | None,
+        *,
+        pre_classified: tuple[list[tuple[str, str, float | None]], bool] | None,
+        classify_reason: str | None,
+        allow_classify_cache_lookup: bool,
+        extended_metadata: bool,
+        publish_events: bool,
+        filler_slot: _FillerSlot | None,
+    ) -> PipelinePreludeResult:
+        """Resolve approvals, caches and classification within the bound conversation."""
+        user_text = task.description
+        span_collector = task.span_collector
+        identity = current_identity()
+        # A late match may still be traced at join, but must never bring private
+        # context into a turn whose history and pending state were read anonymously.
+        scoped_lookup = speaker_lookup if identity is None or identity.speaker_profile_id is not None else None
         # Sensitive-action approval: an answer to a pending approval question
         # is judged on the verbatim user text BEFORE cache replay and
         # classification (a condensed task would paraphrase a bare "yes").
@@ -1519,12 +1570,8 @@ class OrchestratorAgent(BaseAgent):
             skip_reason=cache_skip_reason,
         )
         if cache_replay.action_replay is not None:
-            # A replayed action needs no speaker context; drop the voice-turn
-            # entry so it can never attach to a later turn.
-            discard_pending_speaker(conversation_id)
-            # Trace-only requester name from the warm person map (never waits;
-            # no speaker lookup runs on a replay, so voice-only hits stay
-            # unnamed).
+            # Trace-only name from the warm person map. A replay uses the
+            # conversation scope but never joins for speaker personalization.
             _attach_cached_requester_person(task, self._ha_client, span_collector)
             replay = await self._finalize_action_replay_hit(
                 cache_replay.action_replay,
@@ -1572,12 +1619,6 @@ class OrchestratorAgent(BaseAgent):
                 speculative=True,
             )
 
-        # Speaker identification: the lookup for this conversation's
-        # voice-turn result runs concurrently with memory search and
-        # classification and is joined before dispatch (blocking at most the
-        # rest of voice.speaker_id.wait_ms). Context only -- user_id and
-        # entity visibility are never touched.
-        speaker_lookup = start_speaker_lookup(task, conversation_id, span_collector)
         # Requesting person: the request's HA user -> person.* name, looked
         # up (cached, bounded) alongside classification and joined with the
         # speaker before dispatch. Wording only -- never visibility or auth.
@@ -1609,7 +1650,7 @@ class OrchestratorAgent(BaseAgent):
         # and joining them runs under handlers that cancel both lookups, so
         # no exit path leaves one running.
         try:
-            memory_service = get_memory_service()
+            memory_service = None if identity and identity.isolated_turn else get_memory_service()
             if stateless_task:
                 # Stateless AI-task turns carry automation prompts, not
                 # conversation: past sessions must never steer them. The
@@ -1630,9 +1671,9 @@ class OrchestratorAgent(BaseAgent):
                     "metadata": {"identity_source": identity_source, "search_user_id": memory_user_id},
                     "search_info": {},
                 }
-                if memory_user_id is None and speaker_lookup is not None:
+                if memory_user_id is None and scoped_lookup is not None:
                     memory_search = _search_memory_after_speaker(
-                        memory_service, user_text, conversation_id, speaker_lookup, memory_span_state
+                        memory_service, user_text, conversation_id, scoped_lookup, memory_span_state
                     )
                 else:
                     memory_search = memory_service.search(
@@ -1659,7 +1700,9 @@ class OrchestratorAgent(BaseAgent):
 
             topic = None
             if pre_classified is None and routing_skip is None and not pending_question_active:
-                topic = await self._speaker_topics.lookup(task.context, speaker_lookup, lang_turns)
+                topic = await self._speaker_topics.lookup(
+                    task.context, scoped_lookup, lang_turns, conversation_id=conversation_id
+                )
             token = classification_topic.set(topic)
             try:
                 (
@@ -1690,7 +1733,6 @@ class OrchestratorAgent(BaseAgent):
                 task.context.topic_continuation = True
                 record_request_attribute(span_collector, "topic_continuation", True)
         except _RecoverableClassificationError as exc:
-            await _cancel_speaker_lookup(speaker_lookup)
             await _cancel_requester_lookup(requester_lookup)
             # Never abandon the detached memory overlap task: read-only,
             # safe to cancel.
@@ -1737,7 +1779,6 @@ class OrchestratorAgent(BaseAgent):
                 },
             )
         except BaseException:
-            await _cancel_speaker_lookup(speaker_lookup)
             await _cancel_requester_lookup(requester_lookup)
             raise
 
@@ -1746,12 +1787,13 @@ class OrchestratorAgent(BaseAgent):
             if speaker_lookup is not None:
                 await speaker_lookup.join()
                 if task.context is not None:
+                    if scoped_lookup is None:
+                        task.context.speaker = None
                     record_request_attribute(
                         span_collector, "identity_source", personalization_user_id(task.context)[1]
                     )
             await _attach_requester_person(task, requester_lookup, span_collector)
         except BaseException:
-            await _cancel_speaker_lookup(speaker_lookup)
             await _cancel_requester_lookup(requester_lookup)
             raise
         self._drop_stale_followup_context(task, conversation_id, classifications)
@@ -1810,7 +1852,12 @@ class OrchestratorAgent(BaseAgent):
         """
         if speaker_lookup is None or not turns:
             return turns
-        current = await speaker_lookup.peek_profile_id(SPEAKER_SCOPE_WAIT_S)
+        identity = current_identity()
+        current = (
+            identity.speaker_profile_id
+            if identity is not None
+            else await speaker_lookup.peek_profile_id(SPEAKER_SCOPE_WAIT_S)
+        )
         scope = scope_turns_to_speaker(turns, current)
         if not scope.speaker_changed:
             return turns
@@ -2090,6 +2137,7 @@ class OrchestratorAgent(BaseAgent):
             task.context,
             user_text,
             original_speech,
+            conversation_id=conversation_id,
             agent_id=routed_to,
             action=action_executed,
             complete=bool(
@@ -2338,22 +2386,28 @@ class OrchestratorAgent(BaseAgent):
         P1-1 and intentionally not deduplicated further.
         """
         device_id = task.context.device_id if task.context else None
+        user_id = task.context.user_id if task.context else None
+        # A stream can hand an already classified request to the plain pipeline.
+        # Other turns must never inherit an identity from the caller's context.
+        identity = current_identity() if _pre_classified is not None else None
+        if identity is None or identity.user_id != user_id:
+            identity = ConversationIdentity(user_id)
         if streaming:
             stream = self._handle_task_stream_impl(task)
             try:
                 while True:
                     # A consumer can interleave streams or resume in a different task.
                     # Never leave the origin bound across a yield to the transport.
-                    with conversation_device(device_id):
+                    with conversation_device(device_id), conversation_identity(identity):
                         chunk = await anext(stream, None)
                     if chunk is None:
                         break
                     yield chunk
             finally:
-                with conversation_device(device_id):
+                with conversation_device(device_id), conversation_identity(identity):
                     await stream.aclose()
             return
-        with conversation_device(device_id):
+        with conversation_device(device_id), conversation_identity(identity):
             result = await self._handle_task_impl(
                 task,
                 _pre_classified=_pre_classified,

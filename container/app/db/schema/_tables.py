@@ -217,6 +217,7 @@ async def _create_tables(db: aiosqlite.Connection) -> None:
             latency_ms REAL,
             user_id TEXT,
             device_id TEXT,
+            history_scope TEXT,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )
     """)

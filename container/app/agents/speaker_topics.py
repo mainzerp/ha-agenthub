@@ -1,4 +1,4 @@
-"""Short-lived informational context for an identified speaker changing devices."""
+"""Short-lived informational context across HA sessions and devices for one speaker."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ class _Exchange:
     question: str
     answer: str
     expires: float
+    conversation_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -67,7 +68,15 @@ class SpeakerTopics:
             self._recent.popitem(last=False)
 
     def record(
-        self, ctx: TaskContext | None, question: str, answer: str, *, agent_id: str, action: Any, complete: bool
+        self,
+        ctx: TaskContext | None,
+        question: str,
+        answer: str,
+        *,
+        agent_id: str,
+        action: Any,
+        complete: bool,
+        conversation_id: str | None = None,
     ) -> None:
         if not ctx or ctx.source != "ha" or not ctx.device_id:
             return
@@ -87,12 +96,19 @@ class SpeakerTopics:
         ):
             return
         self._recent[profile] = _Exchange(
-            ctx.device_id, ctx.user_id, question[:300], answer[:300], time.monotonic() + TOPIC_TTL_SECONDS
+            device_id=ctx.device_id,
+            user_id=ctx.user_id,
+            question=question[:300],
+            answer=answer[:300],
+            expires=time.monotonic() + TOPIC_TTL_SECONDS,
+            conversation_id=conversation_id,
         )
         if len(self._recent) > _MAX_SPEAKERS:
             self._recent.popitem(last=False)
 
-    async def lookup(self, ctx: TaskContext | None, speaker_lookup: Any, turns: list[dict]) -> TopicHint | None:
+    async def lookup(
+        self, ctx: TaskContext | None, speaker_lookup: Any, turns: list[dict], *, conversation_id: str | None = None
+    ) -> TopicHint | None:
         self._expire()
         if (
             not self._recent
@@ -111,11 +127,12 @@ class SpeakerTopics:
         if not isinstance(profile, int) or isinstance(profile, bool):
             return None
         previous = self._recent.get(profile)
-        if (
-            not previous
-            or previous.expires <= time.monotonic()
-            or previous.device_id == ctx.device_id
-            or previous.user_id != ctx.user_id
+        if not previous or previous.expires <= time.monotonic() or previous.user_id != ctx.user_id:
+            return None
+        # On the same device, only a new, empty session needs a topic hint.
+        # Never inject a second copy into an existing conversation.
+        if previous.device_id == ctx.device_id and (
+            turns or not conversation_id or not previous.conversation_id or previous.conversation_id == conversation_id
         ):
             return None
         if ctx.user_id:

@@ -13,7 +13,13 @@ from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
-from app.agents.conversation_scope import ConversationKey, conversation_key, current_device_id
+from app.agents.conversation_scope import (
+    ConversationKey,
+    conversation_key,
+    current_device_id,
+    current_identity,
+    history_scope,
+)
 from app.agents.turn_scope import TURN_SPEAKER_KEY, TURN_TS_KEY
 from app.db.repository import ConversationRepository, SettingsRepository
 from app.memory import get_memory_service
@@ -173,7 +179,9 @@ class ConversationManager:
             self._conversations.pop(key, None)
 
         try:
-            rows = await ConversationRepository.get_by_conversation_id(conversation_id, device_id=current_device_id())
+            rows = await ConversationRepository.get_by_conversation_id(
+                conversation_id, device_id=current_device_id(), history_scope=history_scope()
+            )
         except Exception:
             logger.debug(
                 "DB fallback for conversation turns failed for %s",
@@ -186,8 +194,7 @@ class ConversationManager:
             return []
 
         conversation_turns: list[dict[str, Any]] = []
-        # The speaker is not persisted: turns restored from the DB carry no
-        # speaker and never count as evidence of a speaker change.
+        # The query has already checked ownership. Keep the scope out of the prompt.
         for row in rows[-turn_limit:]:
             row_ts = _row_timestamp(row)
             stamp = {TURN_TS_KEY: row_ts} if row_ts is not None else {}
@@ -291,6 +298,7 @@ class ConversationManager:
             conversation_row_id = await ConversationRepository.insert(
                 conversation_id=conversation_id,
                 device_id=current_device_id(),
+                history_scope=history_scope(),
                 user_text=user_text,
                 agent_id=agent_id,
                 response_text=assistant_text,
@@ -303,7 +311,8 @@ class ConversationManager:
         # Session memory: fire-and-forget per-turn embedding. Single funnel,
         # so every store_turn call site is covered. Fully guarded -- a memory
         # failure must never surface into the request path.
-        if conversation_row_id:
+        identity = current_identity()
+        if conversation_row_id and not (identity and identity.isolated_turn):
             try:
                 memory = get_memory_service()
                 if memory is not None and await memory.is_enabled():
@@ -362,7 +371,9 @@ class ConversationManager:
             self._last_entities.pop(key, None)
 
         try:
-            rows = await ConversationRepository.get_by_conversation_id(conversation_id, device_id=current_device_id())
+            rows = await ConversationRepository.get_by_conversation_id(
+                conversation_id, device_id=current_device_id(), history_scope=history_scope()
+            )
         except Exception:
             logger.debug(
                 "DB fallback for last entities failed for %s",
