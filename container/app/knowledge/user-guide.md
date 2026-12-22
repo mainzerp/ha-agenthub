@@ -248,6 +248,7 @@ The **Satellites** page at `/dashboard/satellites` shows what AgentHub knows abo
 
 - Its room, availability and capabilities: announcements, starting a conversation, and a separate assistant volume.
 - The media players a voice request from this device considers local: players on the same device, Music Assistant players linked to one of them, and other players in the same room. Each shows its state and whether the media and music agents may see it.
+- Expand **Multiroom** on a Music Assistant player to check grouping support, the group leader and members, the active queue ID, and the floor and labels of the player's Home Assistant area. The transfer status indicates whether the player could send or receive a queue. These read-only details refresh with the page. They cannot guarantee that two speakers will play in sync or a transfer will succeed.
 - The ESPHome Assistant Volume control, if the device has one, and the requests from this device in the last 7 days with the time of the newest one.
 - **AgentHub processing time** for the same 7 days. P50 shows a typical request. At least 95% of measured requests finished within the P95 time. A much higher P95 means some requests took longer than usual. Check the sample count when comparing devices. Requests without a recorded duration still count as requests. These times exclude speech recognition, speech synthesis and playback on the speaker.
 - **Settings**, saved together with one button:

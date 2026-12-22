@@ -22,6 +22,7 @@ from pydantic import ConfigDict
 from app.agents.satellite_targeting import satellite_status
 from app.agents.timer_executor._diagnostics import native_timer_diagnostics
 from app.agents.timer_executor._native_target import _targets
+from app.api.routes.admin._multiroom import multiroom_status, music_areas
 from app.db.repository import SatelliteProfileRepository, TraceSummaryRepository
 from app.entity.visibility import entity_is_visible
 from app.ha_client.devices import DeviceDirectory, get_device_directory
@@ -476,13 +477,46 @@ async def get_satellites_overview(request: Request):
         if profiles and registry_loaded and registry_read
         else []
     )
+    media_players = await _media_player_rows(entries, registry, states, directory, entity_index)
+    await _add_multiroom_diagnostics(ha_client, satellites, media_players, registry, entries, states or {})
     return {
         "registry_loaded": registry_loaded,
         "satellites": satellites,
         "unlinked_music_assistant_players": unlinked,
-        "media_players": await _media_player_rows(entries, registry, states, directory, entity_index),
+        "media_players": media_players,
         "orphaned_profiles": orphaned,
     }
+
+
+async def _add_multiroom_diagnostics(
+    ha_client: Any,
+    satellites: list[dict[str, Any]],
+    media_players: list[dict[str, Any]],
+    registry: EntityRegistryInfo,
+    entries: dict[str, Any],
+    states: dict[str, dict[str, Any]],
+) -> None:
+    """Share one area lookup and the overview's state and visibility snapshots across all cards."""
+    players = [p for sat in satellites for p in sat["players"] if p["platform"] == "music_assistant"]
+    if not players:
+        return
+    visible_names = {
+        p["entity_id"]: p["name"]
+        for p in media_players
+        if p["platform"] == "music_assistant"
+        and p["entity_id"] not in registry.hidden_ids
+        and p["visible_to"].get("music-agent") is True
+    }
+    area_ids = {
+        eid: area
+        for player in players
+        if (eid := player["entity_id"]) in visible_names and (area := _entry_area(entries.get(eid)))
+    }
+    areas = await music_areas(ha_client) if area_ids else {}
+    for player in players:
+        eid = player["entity_id"]
+        area = areas.get(area_ids[eid]) if eid in area_ids else None
+        player["multiroom"] = multiroom_status(player, states.get(eid, {}), area, visible_names)
 
 
 async def _media_player_rows(

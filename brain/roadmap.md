@@ -110,6 +110,10 @@ Live pipeline in board format — headings are columns, cards are
   Expect zero then one announcement at the destination. Hardware and live HA
   actions untested. Check the real registry links and sensor permissions next.
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
+  On `/dashboard/satellites`, expand **Multiroom** for each Music Assistant
+  player. Compare group support, leader, members, queue and transfer status
+  with Music Assistant and check the floor and area labels in Home Assistant.
+  Verify that a refresh reflects membership changes without changing playback.
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,
   an explicit remote player and ambiguous local players. Hardware untested.

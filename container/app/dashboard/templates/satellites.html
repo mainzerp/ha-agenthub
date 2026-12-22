@@ -235,6 +235,23 @@
                             </tbody>
                         </table>
                     </div>
+                    <template x-for="player in (sat.players || []).filter(p => p.multiroom)" :key="player.entity_id">
+                        <details class="sat-multiroom mt-sm p-sm bg-obsidian rounded-md text-sm">
+                            <summary class="cursor-pointer">
+                                <strong>Multiroom</strong>
+                                <span class="ml-xs" x-text="player.name || player.entity_id"></span>
+                            </summary>
+                            <dl class="mt-sm mb-0">
+                                <template x-for="row in multiroomRows(player.multiroom)" :key="row[0]">
+                                    <div>
+                                        <dt class="text-muted" x-text="row[0]"></dt>
+                                        <dd class="m-0" x-text="row[1]"></dd>
+                                    </div>
+                                </template>
+                            </dl>
+                            <p class="text-xs text-muted mt-sm mb-0">Music Assistant checks which players can sync together.</p>
+                        </details>
+                    </template>
                 </div>
 
                 <div class="sat-section" x-show="sat.assistant_volume && sat.assistant_volume.length > 0">
@@ -937,6 +954,30 @@ function satellitesPage() {
             if (available === false || state === 'unavailable') return 'badge-red';
             if (state === 'playing') return 'badge-green';
             return 'badge-muted';
+        },
+
+        multiroomRows(info) {
+            var roles = {leader: 'Leader', member: 'Member', solo: 'Ungrouped'};
+            var transfers = {
+                source: 'Potential source', destination: 'Potential destination', unavailable: 'Unavailable',
+                hidden: 'Hidden from music agent', grouped: 'Already grouped', busy: 'Busy'
+            };
+            function names(list) {
+                return Array.isArray(list) ? (list.join(', ') || 'None') : 'Unknown';
+            }
+            var rows = [
+                ['Grouping', info.grouping_supported == null ? 'Unknown' : info.grouping_supported ? 'Supported' : 'Unsupported'],
+                ['Group role', roles[info.role] || 'Unknown']
+            ];
+            if (info.role !== 'solo') {
+                rows.push(['Leader', info.leader || 'Unknown'], ['Members', names(info.members)]);
+            }
+            return rows.concat([
+                ['Active queue', info.active_queue || 'Not reported'],
+                ['Queue transfer', transfers[info.transfer] || 'Unknown'],
+                ['Floor', info.floor || 'Not reported'],
+                ['HA area labels', names(info.labels)]
+            ]);
         },
 
         relationLabel(p) {

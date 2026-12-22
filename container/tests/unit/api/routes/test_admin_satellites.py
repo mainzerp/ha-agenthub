@@ -29,6 +29,17 @@ VOLUME = "number.echo_kitchen_assistant_volume"
 UNLINKED = "media_player.echo_living_room"
 ON_DEVICE_MA = "media_player.echo_kitchen_sendspin"
 BOTH = {"media-agent": True, "music-agent": True}
+GROUPING = 524288
+UNKNOWN_MULTIROOM = {
+    "grouping_supported": None,
+    "role": "unknown",
+    "leader": None,
+    "members": None,
+    "active_queue": None,
+    "floor": None,
+    "labels": None,
+    "transfer": "unknown",
+}
 
 
 def _row(eid, uid, platform, device_id, **extra):
@@ -200,6 +211,7 @@ async def test_full_device_lists_players_by_relation_and_volume(activity):
             "entity_id": ON_DEVICE_MA,
             "name": ON_DEVICE_MA,
             "platform": "music_assistant",
+            "multiroom": {**UNKNOWN_MULTIROOM, "transfer": "unavailable"},
             "state": "unavailable",
             "available": False,
             "relation": "device",
@@ -210,6 +222,7 @@ async def test_full_device_lists_players_by_relation_and_volume(activity):
             "entity_id": MA,
             "name": "Echo Kitchen",
             "platform": "music_assistant",
+            "multiroom": UNKNOWN_MULTIROOM,
             "state": "playing",
             "available": True,
             "relation": "music_assistant",
@@ -239,6 +252,142 @@ async def test_full_device_lists_players_by_relation_and_volume(activity):
     ha.get_states.assert_awaited_once_with()
     index.list_entries_async.assert_awaited_once()
     activity.activity_by_device.assert_awaited_once_with(["dev1"], days=7)
+
+
+def _ma_state(entity_id, state, members, *, queue=None, features=GROUPING):
+    return {
+        "entity_id": entity_id,
+        "state": state,
+        "attributes": {"supported_features": features, "group_members": members, "active_queue": queue},
+    }
+
+
+async def test_multiroom_uses_player_area_and_one_read_only_snapshot():
+    entries = _entries()
+    for entry in entries:
+        if entry.entity_id == MA:
+            entry.area = "living"
+        elif entry.entity_id == ON_DEVICE_MA:
+            entry.area = "kitchen"
+    request, ha, _ = _request(
+        entries=entries,
+        states=[_ma_state(MA, "playing", [MA], queue="up1"), _ma_state(ON_DEVICE_MA, "idle", [])],
+    )
+    ha.get_area_registry = AsyncMock(return_value={"kitchen": "Kitchen", "living": "Living Room"})
+    areas = {"living": ("Upstairs", ("East", "Quiet")), "kitchen": ("", ())}
+    ha.cached_music_areas = Mock(side_effect=[None, areas])
+    ha.call_service = AsyncMock()
+    async with _client(request) as client:
+        response = await client.get("/api/admin/satellites")
+    assert response.status_code == 200
+    device = response.json()["satellites"][0]
+    assert device["area_id"] == "kitchen"
+    players = {p["entity_id"]: p for p in device["players"]}
+    assert players[MA]["multiroom"] == {
+        "grouping_supported": True,
+        "role": "solo",
+        "leader": None,
+        "members": [],
+        "active_queue": "up1",
+        "floor": "Upstairs",
+        "labels": ["East", "Quiet"],
+        "transfer": "source",
+    }
+    assert players[ON_DEVICE_MA]["multiroom"] == {
+        **UNKNOWN_MULTIROOM,
+        "grouping_supported": True,
+        "role": "solo",
+        "members": [],
+        "labels": [],
+        "transfer": "destination",
+    }
+    assert "multiroom" not in players[PLAYER] and "multiroom" not in players[SONOS]
+    ha.get_states.assert_awaited_once_with()
+    ha.get_area_registry.assert_awaited_once()
+    ha.call_service.assert_not_awaited()
+
+
+async def test_multiroom_shows_leader_first_on_both_players():
+    entries = _entries()
+    next(e for e in entries if e.entity_id == ON_DEVICE_MA).friendly_name = "Desk speaker"
+    group = [MA, ON_DEVICE_MA]
+    request, _, _ = _request(entries=entries, states=[_ma_state(eid, "playing", group, queue="up1") for eid in group])
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    diagnostics = {p["entity_id"]: p["multiroom"] for p in device["players"] if p["entity_id"] in group}
+    assert diagnostics[MA]["role"] == "leader"
+    assert diagnostics[MA]["transfer"] == "source"
+    assert diagnostics[ON_DEVICE_MA]["role"] == "member"
+    assert diagnostics[ON_DEVICE_MA]["transfer"] == "grouped"
+    for info in diagnostics.values():
+        assert info["leader"] == "Echo Kitchen"
+        assert info["members"] == ["Echo Kitchen", "Desk speaker"]
+
+
+@pytest.mark.parametrize("members", [None, "wrong type", [MA, MA], [ON_DEVICE_MA], [MA, "media_player.unknown"]])
+async def test_multiroom_incomplete_membership_cannot_establish_a_solo_player(members):
+    request, _, _ = _request(states=[_ma_state(MA, "idle", members)])
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    info = next(p["multiroom"] for p in device["players"] if p["entity_id"] == MA)
+    assert info["grouping_supported"] is True
+    assert info["role"] == "unknown" and info["leader"] is None and info["members"] is None
+    assert info["transfer"] == "unknown"
+
+
+async def test_multiroom_hidden_music_agent_peer_does_not_leak_into_membership(visible):
+    visible.side_effect = lambda agent, eid, index, **kwargs: (agent, eid) != ("music-agent", ON_DEVICE_MA)
+    group = [ON_DEVICE_MA, MA]
+    request, _, _ = _request(states=[_ma_state(eid, "playing", group, queue="up1") for eid in group])
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    players = {p["entity_id"]: p for p in device["players"]}
+    assert players[ON_DEVICE_MA]["multiroom"] == {**UNKNOWN_MULTIROOM, "transfer": "hidden"}
+    assert players[MA]["multiroom"] == {**UNKNOWN_MULTIROOM, "grouping_supported": True}
+
+
+async def test_multiroom_visibility_failure_hides_queue_and_area_metadata(visible):
+    async def check(agent, eid, index, **kwargs):
+        if agent == "music-agent" and eid == MA:
+            raise RuntimeError("visibility unavailable")
+        return True
+
+    visible.side_effect = check
+    entries = _entries()
+    for entry in entries:
+        if entry.entity_id in (MA, ON_DEVICE_MA):
+            entry.area = "kitchen"
+    request, ha, _ = _request(entries=entries, states=[_ma_state(MA, "playing", [], queue="private")])
+    ha.get_area_registry = AsyncMock()
+    ha.cached_music_areas = Mock(return_value={"kitchen": ("Ground", ("West",))})
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    players = {p["entity_id"]: p for p in device["players"]}
+    assert players[MA]["multiroom"] == UNKNOWN_MULTIROOM
+    assert players[ON_DEVICE_MA]["multiroom"]["floor"] == "Ground"
+    ha.get_area_registry.assert_not_awaited()
+
+
+@pytest.mark.parametrize("features", [-1, True, "524288", None])
+async def test_multiroom_invalid_features_do_not_imply_solo_or_transfer_readiness(features):
+    request, _, _ = _request(states=[_ma_state(MA, "idle", [], features=features)])
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    assert next(p["multiroom"] for p in device["players"] if p["entity_id"] == MA) == UNKNOWN_MULTIROOM
+
+
+async def test_multiroom_playing_without_a_queue_cannot_supply_a_transfer():
+    request, _, _ = _request(states=[_ma_state(MA, "playing", [], queue="  ")])
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    info = next(p["multiroom"] for p in device["players"] if p["entity_id"] == MA)
+    assert info["active_queue"] is None and info["transfer"] == "busy"
+
+
+async def test_multiroom_zero_features_and_area_lookup_failure_are_independent():
+    entries = _entries()
+    next(e for e in entries if e.entity_id == MA).area = "kitchen"
+    request, ha, _ = _request(entries=entries, states=[_ma_state(MA, "idle", [], features=0)])
+    ha.get_area_registry = AsyncMock(side_effect=OSError("area registry offline"))
+    ha.cached_music_areas = Mock(return_value=None)
+    device = (await _satellites.get_satellites_overview(request))["satellites"][0]
+    info = next(p["multiroom"] for p in device["players"] if p["entity_id"] == MA)
+    assert info["grouping_supported"] is False
+    assert info["floor"] is None and info["labels"] is None
 
 
 async def test_unlinked_player_reports_reason_identity_and_excludes_satellite_device_players():
