@@ -4,6 +4,13 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-22 — Skip further COM work
+
+Native Echo Dot Assist communication meets this household's needs. Remove
+all COM items from active planning and retain the existing Send Agent
+implementation. This extends the earlier Drop In decision to the whole
+communication workstream.
+
 ## 2026-12-22 — Leave Drop In to Echo Dot Assist
 
 Echo Dot Assist already handles live audio calls. Skip AgentHub call
