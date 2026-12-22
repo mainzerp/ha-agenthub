@@ -6,9 +6,18 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Backlog
 
-- Satellites 4/7 — Announcements and intercom · priority: P1 · area: voice
-  Deliver messages, Drop In and questions to permitted rooms. Next, check
-  supported actions. Verify refusal in quiet rooms and answers at the origin.
+- COM-03 — Verify source exclusion for broadcasts · priority: P1 · area: voice
+  Check device identity across rooms. Verify a broadcast skips the requesting
+  Show and still reaches a second permitted Show in the same room.
+- COM-04 — Quiet hours and privacy · priority: P1 · area: voice
+  Define per-room delivery restrictions. Verify a quiet room stays silent
+  even when explicitly named and an allowed room still receives the message.
+- COM-07 — Ask another room and return its reply · priority: P2 · area: voice
+  Correlate `assist_satellite.ask_question` responses with the caller.
+  Verify free speech returns only to the origin and a timeout ends the turn.
+- COM-09 — Delivery status in the dashboard · priority: P3 · area: dashboard
+  Show outcomes per destination. Verify a partial failure identifies the
+  affected device and service acceptance makes no claim about audibility.
 - Satellites 6/7 — Native display integration · priority: P1 · area: integration
   Derive optional cards from executed results. Check support for
   [upstream cards](https://github.com/Gamer92000/echo-dot-assist/pull/177) first.
@@ -61,6 +70,13 @@ Live pipeline in board format — headings are columns, cards are
 
 ## In Progress
 
+- Satellites 4/7 — COM-01 Native announcements · priority: P1 · area: voice
+  Extend the Send Agent with `assist_satellite.announce` for visible devices.
+  Verify a room announcement, an unavailable Show and a partial failure.
+- COM-02 — Select rooms, groups and exclusions by LLM · priority: P1 · area: voice
+  Replace phrase matching with validated selections from configured mappings
+  and visible satellites. Verify a phone message, a broadcast excluding one
+  room and refusal of ambiguous targets. Hardware checks remain open.
 - Satellites 1/7 — Satellite context and discovery · priority: P1 · area: voice
   Associate Assist satellites with devices, areas and available features.
   `327d6c3` (SAT-01/03 partial, SAT-06) links satellites and players to

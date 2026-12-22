@@ -4,6 +4,22 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-22 — Leave Drop In to Echo Dot Assist
+
+Echo Dot Assist already handles live audio calls. Skip AgentHub call
+control and related playback handling to avoid duplicating that workflow.
+One-way announcements and remote questions with a single spoken reply
+remain separate Send Agent use cases.
+
+## 2026-12-22 — Use the Send Agent for native room announcements
+
+Home Assistant can address Assist satellites directly, so an Echo needs no
+kiosk or extra plugin. Let the LLM interpret rooms, groups and exclusions
+without language-specific phrase matching. Restrict delivery to validated
+configured mappings or visible satellites and refuse ambiguous selections
+because a wrong guess can expose a private message. Skip the known source
+on household broadcasts to avoid repeating the message to the caller.
+
 ## 2026-12-21 — Give each satellite countdown one owner
 
 A lost HA response can hide a successful start. Choose the owner before

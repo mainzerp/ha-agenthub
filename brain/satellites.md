@@ -72,17 +72,17 @@ one Show's ring leaves the other's timers and music alone.
 
 ## 4. Announcements and intercom
 
-- P1 COM-01 Announce in a room.
-- P1 COM-02 Announce on all eligible satellites.
-- P1 COM-03 Target groups and floors.
-- P2 COM-04 Exclude selected rooms.
-- P1 COM-05 Start native Drop In where supported.
-- P1 COM-06 End calls by voice.
-- P1 COM-07 Ask a remote question and return the answer to the origin.
-- P1 COM-08 Report connected, refused and failed calls accurately.
-- P1 COM-09 Respect do-not-disturb and microphone status.
-- P1 COM-10 Enforce room permissions for Drop In.
+- P1 COM-01 Deliver native announcements to visible Assist satellites.
+- P1 COM-02 Select devices, rooms, combinations or all satellites with exclusions via the LLM.
+- P1 COM-03 Verify broadcast source exclusion across devices and registry changes.
+- P1 COM-04 Enforce quiet hours, do-not-disturb and microphone privacy.
+- P2 COM-07 Ask a remote question and return the answer to the origin.
+- P3 COM-09 Show delivery status and failures on the dashboard.
 - P2 COM-11 Support authorised alternate delivery for unreachable devices.
+- P1 COM-12 Resolve named groups and floors from Home Assistant metadata.
+
+Deferred with native Drop In left to Echo Dot Assist: COM-05 discovery,
+COM-06 call control, COM-08 playback resumption and COM-10 call permissions.
 
 ## 5. Music Assistant and multiroom
 

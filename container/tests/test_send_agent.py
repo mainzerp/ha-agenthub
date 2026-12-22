@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -163,25 +164,26 @@ class TestSendAgent:
         assert "Send Devices" in result.speech
 
     @patch("app.agents.send.SendDeviceMappingRepository")
-    async def test_resolution_order_full_text_then_extracted_then_scan(self, mock_repo, monkeypatch):
+    async def test_llm_confirms_wrapped_name_before_delivery(self, mock_repo, monkeypatch):
         agent, _ = self._make_send_agent()
         mapping = {
             "display_name": "Laura Handy",
             "device_type": "notify",
             "ha_service_target": "mobile_app_lauras_iphone",
         }
-        mock_repo.find_by_name = AsyncMock(side_effect=[None, mapping])
-        mock_repo.find_in_text = AsyncMock(return_value=None)
+        mock_repo.find_by_name = AsyncMock(return_value=None)
+        mock_repo.find_in_text = AsyncMock(return_value=mapping)
+        llm = AsyncMock(return_value='{"scope":"mapping","include":[],"exclude":[]}')
+        monkeypatch.setattr(agent, "_call_llm", llm)
         monkeypatch.setattr(agent, "_format_content", AsyncMock(return_value="test content"))
 
         result = await agent.handle_task(_make_task(description=f"  sende an Laura Handy {_CONTENT_SEPARATOR}x"))
 
         assert result.error is None
-        assert [c.args[0] for c in mock_repo.find_by_name.await_args_list] == [
-            "sende an Laura Handy",
-            "Laura Handy",
-        ]
-        mock_repo.find_in_text.assert_not_awaited()
+        mock_repo.find_by_name.assert_awaited_once_with("sende an Laura Handy")
+        mock_repo.find_in_text.assert_awaited_once_with("sende an Laura Handy")
+        llm.assert_awaited_once()
+        assert "mobile_app_lauras_iphone" not in str(llm.await_args)
 
     @patch("app.agents.send.SendDeviceMappingRepository")
     async def test_resolution_skips_duplicate_lookup_when_nothing_extracted(self, mock_repo):
@@ -207,15 +209,11 @@ class TestSendAgent:
         assert result.error is not None
         assert result.error.code == AgentErrorCode.PARSE_ERROR
 
-    def test_extract_target_name_german(self):
-        agent, _ = self._make_send_agent()
-        assert agent._extract_target_name("sende an Laura Handy") == "Laura Handy"
-        assert agent._extract_target_name("schicke an Satellite Kueche") == "Satellite Kueche"
-
-    def test_extract_target_name_english(self):
-        agent, _ = self._make_send_agent()
-        assert agent._extract_target_name("send to Laura Handy") == "Laura Handy"
-        assert agent._extract_target_name("deliver to Kitchen Speaker") == "Kitchen Speaker"
+    async def test_empty_content_cannot_trigger_delivery(self):
+        agent, ha = self._make_send_agent()
+        result = await agent.handle_task(_make_task(description=f"Kitchen{_CONTENT_SEPARATOR}  "))
+        assert result.error.code == AgentErrorCode.PARSE_ERROR
+        ha.call_service.assert_not_called()
 
     @patch("app.llm.client.complete", new_callable=AsyncMock, return_value="formatted")
     async def test_orchestrator_send_agent_formatting_wraps_content(self, mock_complete):
@@ -398,6 +396,7 @@ class TestSendAgentTargetResolution:
         ha_client = AsyncMock()
         agent = SendAgent(ha_client=ha_client, entity_index=None)
         monkeypatch.setattr(agent, "_format_content", AsyncMock(return_value="formatted"))
+        monkeypatch.setattr(agent, "_call_llm", AsyncMock(return_value='{"scope":"mapping","include":[],"exclude":[]}'))
         return agent, ha_client
 
     @pytest.mark.parametrize("target_text", _FEW_SHOT_SEND_TARGETS)
@@ -540,6 +539,122 @@ class TestSendAgentTargetResolution:
         ha_client.call_service.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# Orchestrator Sequential Send
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def announcement(monkeypatch, db_repository):
+    entries = {}
+    for slug, area in [("counter", "Kitchen"), ("door", "Hall"), ("stairs", "Hall"), ("bed", "Bedroom")]:
+        eid = f"assist_satellite.{slug}"
+        entries[eid] = SimpleNamespace(
+            entity_id=eid,
+            friendly_name=slug.title(),
+            area_name=area,
+            aliases=[],
+            supported_features=1,
+            state="idle",
+        )
+    index = SimpleNamespace(
+        list_entries_async=AsyncMock(return_value=list(entries.values())),
+        get_by_id=entries.get,
+        get_by_id_async=AsyncMock(side_effect=entries.get),
+    )
+    ha = SimpleNamespace(
+        call_service=AsyncMock(), cached_device_id_for_entity=MagicMock(side_effect=lambda eid: eid.split(".")[1])
+    )
+    agent = SendAgent(ha_client=ha, entity_index=index)
+    llm = AsyncMock()
+    monkeypatch.setattr(agent, "_call_llm", llm)
+    monkeypatch.setattr("app.entity.deterministic_resolver.entity_is_visible", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        "app.agents.send_satellites.filter_visible_results", AsyncMock(side_effect=lambda agent, rows, index: rows)
+    )
+
+    async def run(answer, request="Announce everywhere except the bedroom"):
+        llm.return_value = answer
+        task = _make_task(
+            description=f"{request}{_CONTENT_SEPARATOR}Please bring the private parcel to the bedroom.",
+            context=TaskContext(language="de", device_id="counter"),
+        )
+        return await agent.handle_task(task)
+
+    return run, llm, ha.call_service, entries
+
+
+async def test_broadcast_skips_origin_and_excluded_mapping_and_keeps_message_out_of_selection(announcement):
+    run, llm, service, _ = announcement
+    await SendDeviceMappingRepository.create("Bedroom", "tts", "media_player.bed")
+    result = await run('{"scope":"all","include":[],"exclude":["room:Bedroom"]}')
+    assert result.error is None
+    llm.assert_awaited_once()
+    prompt = llm.await_args.args[0][1]["content"]
+    assert "except the bedroom" in prompt and "private parcel" not in prompt
+    assert "media_player.bed" not in prompt
+    assert service.await_count == 2
+    for slug in ("door", "stairs"):
+        service.assert_any_await(
+            "assist_satellite",
+            "announce",
+            f"assist_satellite.{slug}",
+            {"message": "Please bring the private parcel to the bedroom."},
+        )
+
+
+async def test_selected_rooms_deduplicate_and_allow_explicit_origin(announcement):
+    run, _, service, _ = announcement
+    result = await run(
+        '{"scope":"selected","include":["room:Kitchen","room:Hall","device:Door"],"exclude":["device:Stairs"]}',
+        "Announce in the kitchen and hall except on Stairs",
+    )
+    assert result.error is None
+    assert sorted(c.args[2] for c in service.await_args_list) == ["assist_satellite.counter", "assist_satellite.door"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "invalid",
+        '{"scope":"unclear","include":[],"exclude":[]}',
+        '{"scope":"all","include":[]}',
+        '{"scope":"all","include":[],"exclude":["room:Unknown"]}',
+        '{"scope":"all","include":["room:Kitchen"],"exclude":[]}',
+        '{"scope":"all","include":[],"exclude":[],"service":"notify"}',
+        '{"scope":"selected","include":["assist_satellite.door"],"exclude":[]}',
+        '{"scope":"selected","include":["room:Hall","room:Unknown"],"exclude":[]}',
+        '{"scope":"selected","include":["room:Hall"],"exclude":["room:Hall"]}',
+        '{"scope":"mapping","include":[],"exclude":["room:Bedroom"]}',
+    ],
+)
+async def test_invalid_scope_never_falls_back_to_mapping(announcement, answer):
+    run, _, service, _ = announcement
+    await SendDeviceMappingRepository.create("Bedroom", "notify", "bedroom_phone")
+    result = await run(answer)
+    assert result.error and not result.error.recoverable
+    service.assert_not_awaited()
+
+
+async def test_duplicate_device_name_is_ambiguous_even_as_exception(announcement):
+    run, _, service, entries = announcement
+    entries["assist_satellite.stairs"].friendly_name = "Door"
+    result = await run('{"scope":"all","include":[],"exclude":["device:Door"]}', "Everywhere except Door")
+    assert result.error
+    service.assert_not_awaited()
+
+
+async def test_partial_delivery_reports_offline_and_failed_devices_without_retries(announcement):
+    run, _, service, entries = announcement
+    entries["assist_satellite.bed"].state = "unavailable"
+    service.side_effect = [None, TimeoutError()]
+    result = await run('{"scope":"all","include":[],"exclude":[]}', "Everywhere")
+    assert result.error and not result.error.recoverable
+    assert result.metadata["partial_failure"] is True
+    assert "an Door gesendet" in result.speech and "Stairs" in result.speech and "Bed" in result.speech
+    assert service.await_count == 2
+    assert all(c.args[:2] == ("assist_satellite", "announce") for c in service.await_args_list)
+
+
+async def test_revalidation_denies_single_destination_without_fallback(announcement, monkeypatch):
+    run, _, service, _ = announcement
+    monkeypatch.setattr("app.entity.deterministic_resolver.entity_is_visible", AsyncMock(return_value=False))
+    result = await run('{"scope":"selected","include":["device:Door"],"exclude":[]}', "On Door")
+    assert result.error.code == AgentErrorCode.ACTION_FAILED
+    assert not result.error.recoverable
+    service.assert_not_awaited()

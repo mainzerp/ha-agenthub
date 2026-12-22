@@ -232,11 +232,14 @@ The **Domain Data** group holds mappings and schedules used by the domain agents
 
 ![Send Devices page for mapping notification targets](screenshots/14_send_devices.png)
 
-The **Send Devices** page at `/dashboard/send-devices` maps notification targets and satellites for the send agent. For each mapping you define a display name, a device type (Smartphone via a `notify.*` service, or Satellite via TTS on a `media_player` entity), and the HA service target. The send agent uses these mappings when asked to deliver a message to a phone, speaker, or satellite.
+Use **Send Devices** at `/dashboard/send-devices` to give each phone or speaker a distinct display name and Home Assistant target. Choose **Smartphone** for a `notify.*` service or **Satellite** for TTS on a `media_player` entity. You can also link a phone to a person with **Linked Person**. Try “Send Anna's phone the shopping list.”
 
-- The display name is found inside your phrasing ("send Laura Handy the shopping list"), ignoring case, accents, and punctuation. Names in any script (for example Cyrillic or Greek) work. Only the display name is matched, not aliases.
-- If one device name is part of another ("Laura" and "Laura Handy"), the longer name wins. If the request names two different devices ("send a message from Patric to Anna"), nothing is sent; the same applies to two devices whose names match equally well, so give each device a distinct name.
-- A dictated message ("send Anna the message: I am running late") keeps your wording, but is formatted for the channel: a phone notification has markdown removed, and a satellite announcement is condensed to a few sentences and names the sender when known. A phone mapping can also be linked to a person (**Linked Person**).
+For native announcements, a compatible Assist satellite visible to the Send Agent needs no manual mapping, kiosk or extra plugin. AgentHub uses `assist_satellite.announce`.
+
+- “Tell the kitchen that dinner is ready” addresses the kitchen.
+- “Announce everywhere except the bedroom that dinner is ready” excludes the bedroom. Household broadcasts also skip the requesting satellite by default when AgentHub can identify it.
+
+The language model interprets the destination and exclusions. AgentHub checks the selection against configured mappings and visible satellites. If the destination is ambiguous or invalid, nothing is sent. A successful action means Home Assistant accepted the request. It cannot confirm that someone heard it.
 
 ### Satellites
 

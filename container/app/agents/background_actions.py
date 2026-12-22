@@ -911,7 +911,7 @@ async def _notify_satellite_announce(
         data["preannounce_media_id"] = preannounce_media_id
     try:
         await ha_client.call_service("assist_satellite", "announce", satellite_entity, data)
-        logger.info("Assist satellite announce sent to %s: %s", satellite_entity, message)
+        logger.info("Assist satellite announce sent to %s", satellite_entity)
         return True
     except asyncio.CancelledError:
         raise

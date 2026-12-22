@@ -1,15 +1,20 @@
-"""Send agent -- delivers content to devices via HA notify or TTS services."""
+"""Deliver prepared content to a mapped device or visible Assist satellites."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
-import re
+from typing import Literal
 
 import httpx
+from pydantic import BaseModel, ConfigDict
 
+from app.agents.background_actions import _notify_satellite_announce
 from app.agents.base import BaseAgent, _render_prompt_template
 from app.agents.decorator import agent
 from app.agents.personalization import requester_display_name
+from app.agents.send_satellites import SendSatellite, list_send_satellites, revalidate_send_satellites
 from app.analytics.tracer import _optional_span
 from app.db.repository import SendDeviceMappingRepository, SettingsRepository
 from app.models.agent import (
@@ -29,7 +34,8 @@ _CONTENT_SEPARATOR = "|||CONTENT|||"
 _SEND_AGENT_DESCRIPTION = (
     "Sends or delivers researched content, information, or messages "
     "to a person or device, including messages the user dictates verbatim. "
-    "Use when the user asks to send, deliver, or forward something to a person name or device name. "
+    "Use for sending to a named person or device and for spoken announcements to one or more rooms, "
+    "individual satellites or the whole house, including exclusions. Preserve all destinations and exceptions. "
     "Examples: 'send the recipe to Laura Handy', "
     "'send Anna the message: I am running late'."
 )
@@ -40,6 +46,18 @@ _SEND_SPEECH: dict[str, dict[str, str]] = {
     "sent": {
         "en": "Content sent to {name}.",
         "de": "Inhalt an {name} gesendet.",
+    },
+    "announcement_sent": {
+        "en": "Announcement sent to {name}.",
+        "de": "Durchsage an {name} gesendet.",
+    },
+    "announcement_partial": {
+        "en": "Announcement sent to {name}. Delivery to {failed} was not confirmed.",
+        "de": "Durchsage an {name} gesendet. Für {failed} fehlt die Bestätigung.",
+    },
+    "unclear_audience": {
+        "en": "I could not confirm all recipients and exceptions. Nothing was sent.",
+        "de": "Ich konnte die Ziele und Ausnahmen nicht eindeutig zuordnen. Ich habe nichts gesendet.",
     },
     "no_content": {
         "en": "No content provided for delivery.",
@@ -84,6 +102,35 @@ _SEND_SPEECH: dict[str, dict[str, str]] = {
     },
 }
 
+
+class _Audience(BaseModel):
+    """A closed vocabulary of scopes and labels, never HA service parameters."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    scope: Literal["mapping", "selected", "all", "unclear"]
+    include: list[str]
+    exclude: list[str]
+
+    def select(self, satellites: list[SendSatellite]) -> list[SendSatellite]:
+        if self.scope not in ("selected", "all") or bool(self.include) != (self.scope == "selected"):
+            return []
+        labels: dict[str, set[str]] = {}
+        for sat in satellites:
+            labels.setdefault(f"device:{sat.name}", set()).add(sat.entity_id)
+            if sat.area:
+                labels.setdefault(f"room:{sat.area}", set()).add(sat.entity_id)
+        for label in self.include + self.exclude:
+            if label not in labels or (label.startswith("device:") and len(labels[label]) != 1):
+                return []
+        if self.scope == "all":
+            selected = {sat.entity_id for sat in satellites if not sat.is_origin}
+        else:
+            selected = set().union(*(labels[label] for label in self.include))
+        for label in self.exclude:
+            selected.difference_update(labels[label])
+        return [sat for sat in satellites if sat.entity_id in selected]
+
+
 # Notification title when the sender is unknown.
 _DEFAULT_NOTIFY_TITLE = "HA-AgentHub"
 
@@ -99,18 +146,13 @@ def localized_send_speech(message_id: str, language: str | None, **values: str) 
     agent_id="send-agent",
     name="Send Agent",
     description=_SEND_AGENT_DESCRIPTION,
-    skills=["send_message", "deliver_content", "notify_device"],
+    skills=["send_message", "deliver_content", "notify_device", "announce"],
     needs_entity_matcher=False,
     db_gated=True,
     expected_latency="low",
 )
 class SendAgent(BaseAgent):
-    """Delivers pre-produced content to a target device.
-
-    Supports two delivery channels:
-    - notify: smartphone push via HA notify.* service
-    - tts: satellite speaker via HA tts.speak service
-    """
+    """Send via a configured notify/TTS mapping or native Assist announcements."""
 
     def __init__(self, ha_client=None, entity_index=None) -> None:
         super().__init__(ha_client=ha_client, entity_index=entity_index)
@@ -121,7 +163,7 @@ class SendAgent(BaseAgent):
             agent_id="send-agent",
             name="Send Agent",
             description=_SEND_AGENT_DESCRIPTION,
-            skills=["send_message", "deliver_content", "notify_device"],
+            skills=["send_message", "deliver_content", "notify_device", "announce"],
             endpoint="local://send-agent",
             expected_latency="low",
         )
@@ -148,15 +190,30 @@ class SendAgent(BaseAgent):
                 localized_send_speech("no_target", language),
             )
 
-        # Look up device mapping. The speech never echoes the raw target
-        # text: it is condensed classifier output, not a device name.
-        mapping = await self._resolve_mapping(target_text)
-        if not mapping:
-            logger.info("No send-device mapping matched target text %r", target_text)
-            return self._error_result(
-                AgentErrorCode.ENTITY_NOT_FOUND,
-                localized_send_speech("no_mapping", language),
-            )
+        content = content.strip()
+        if not content:
+            return self._error_result(AgentErrorCode.PARSE_ERROR, localized_send_speech("no_content", language))
+
+        origin = task.context.device_id if task.context else None
+        satellites = await list_send_satellites(self._entity_index, self._ha_client, origin)
+        mapping = await SendDeviceMappingRepository.find_by_name(target_text)
+        # An exact, isolated mapping from the classifier needs no further interpretation.
+        # A name embedded in prose could be an exception. It is only a candidate.
+        if satellites or not mapping:
+            mapping = mapping or await SendDeviceMappingRepository.find_in_text(target_text)
+            if not mapping and not satellites:
+                return self._error_result(
+                    AgentErrorCode.ENTITY_NOT_FOUND, localized_send_speech("no_mapping", language)
+                )
+            audience = await self._select_audience(target_text, mapping, satellites, span_collector)
+            if audience is not None and (selected := audience.select(satellites)):
+                return await self._announce(selected, content, origin, language, span_collector)
+            if not mapping or not audience or audience.scope != "mapping" or audience.include or audience.exclude:
+                return self._error_result(
+                    AgentErrorCode.ENTITY_NOT_FOUND,
+                    localized_send_speech("unclear_audience", language),
+                    recoverable=False,
+                )
 
         # Sender: the requesting person -- the request's HA user (person.*
         # name), else the voice-identified speaker (unverified) -- wording
@@ -165,7 +222,7 @@ class SendAgent(BaseAgent):
 
         # Format content for channel (optional LLM call)
         formatted_content = await self._format_content(
-            content.strip(),
+            content,
             mapping["device_type"],
             mapping["display_name"],
             span_collector=span_collector,
@@ -214,34 +271,62 @@ class SendAgent(BaseAgent):
 
         return TaskResult(speech=localized_send_speech("sent", language, name=mapping["display_name"]))
 
-    async def _resolve_mapping(self, target_text: str) -> dict | None:
-        """Resolve the send-device mapping for the target text, deterministically.
+    async def _select_audience(
+        self, target_text: str, mapping: dict | None, satellites: list[SendSatellite], span_collector
+    ) -> _Audience | None:
+        """Keep the message and HA service targets out of the selection prompt."""
+        data = {
+            "request": target_text,
+            "mapping": {"name": mapping["display_name"], "channel": mapping["device_type"]} if mapping else None,
+            "satellites": [
+                {
+                    "device": f"device:{sat.name}",
+                    "room": f"room:{sat.area}" if sat.area else None,
+                    "aliases": sat.aliases,
+                    "origin": sat.is_origin,
+                }
+                for sat in satellites
+            ],
+        }
+        try:
+            messages = [
+                {"role": "system", "content": await self._load_prompt_async("send_targets")},
+                {"role": "user", "content": self._wrap_user_input(json.dumps(data, ensure_ascii=False))},
+            ]
+            async with _optional_span(span_collector, "llm_call", agent_id="send-agent") as span:
+                span["metadata"]["purpose"] = "send_targets"
+                answer = await self._call_llm(messages, span_collector=span_collector, max_tokens=384)
+                return _Audience.model_validate_json(answer)
+        except Exception:
+            logger.warning("Could not validate send recipients")
+            return None
 
-        Order: exact/normalized name on the full text, then on the
-        regex-extracted name, then a word-boundary scan of all configured
-        mappings inside the text (longest match wins, ties are ambiguous).
-        """
-        mapping = await SendDeviceMappingRepository.find_by_name(target_text)
-        if mapping:
-            return mapping
-        extracted = self._extract_target_name(target_text)
-        if extracted and extracted != target_text:
-            mapping = await SendDeviceMappingRepository.find_by_name(extracted)
-            if mapping:
-                return mapping
-        return await SendDeviceMappingRepository.find_in_text(target_text)
+    async def _announce(
+        self, selected: list[SendSatellite], content: str, origin: str | None, language: str, span_collector
+    ) -> TaskResult:
+        """Submit each announcement once, with no fallback after an uncertain result."""
+        available = await revalidate_send_satellites(self._entity_index, self._ha_client, origin, selected)
 
-    def _extract_target_name(self, text: str) -> str | None:
-        """Extract target device name from condensed task text."""
-        patterns = [
-            r"(?:sende|schicke|senden|schicken)\s+an\s+(.+)",
-            r"(?:send|deliver)\s+(?:to|an)\s+(.+)",
-        ]
-        for pattern in patterns:
-            m = re.search(pattern, text, re.IGNORECASE)
-            if m:
-                return m.group(1).strip()
-        return text.strip() if text.strip() else None
+        async def submit(sat: SendSatellite) -> bool:
+            async with _optional_span(span_collector, "ha_call", agent_id="send-agent") as span:
+                span["metadata"].update(service="assist_satellite.announce", target=sat.entity_id)
+                return await _notify_satellite_announce(self._ha_client, sat.entity_id, content)
+
+        outcomes = await asyncio.gather(*(submit(sat) for sat in available))
+        sent = {sat.entity_id for sat, ok in zip(available, outcomes, strict=True) if ok}
+        names = ", ".join(sat.name for sat in selected if sat.entity_id in sent)
+        failed = ", ".join(sat.name for sat in selected if sat.entity_id not in sent)
+        if not failed:
+            return TaskResult(speech=localized_send_speech("announcement_sent", language, name=names))
+        result = self._error_result(
+            AgentErrorCode.ACTION_FAILED,
+            localized_send_speech("announcement_partial", language, name=names, failed=failed)
+            if sent
+            else localized_send_speech("delivery_failed", language, name=failed),
+            recoverable=False,
+        )
+        result.metadata["partial_failure"] = bool(sent)
+        return result
 
     async def _format_content(
         self,

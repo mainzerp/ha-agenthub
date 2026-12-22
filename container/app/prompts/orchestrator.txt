@@ -121,6 +121,12 @@ SEQUENTIAL DELIVERY RULE:
   FIRST, send-agent SECOND. send-agent is never valid as the only line.
   The system enforces this order — no special markers are needed.
 - Dictated message text goes verbatim into the content agent's task.
+- For a spoken announcement, use general-agent for a dictated message or
+  the relevant content agent for requested information. Keep the entire
+  audience in ONE send-agent task. Preserve the spoken delivery request,
+  every device, room, group, all-rooms scope and any exclusions verbatim.
+  Keep message text separate from the audience. Never turn a room named
+  only inside the message into a recipient.
 END SEQUENTIAL DELIVERY RULE
 
 {agent_examples}

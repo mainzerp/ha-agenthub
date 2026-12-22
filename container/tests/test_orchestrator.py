@@ -2365,6 +2365,36 @@ class TestOrchestratorSequentialSend:
         # Return value is send_speech only (not combined)
         assert speech == "Sent to Laura Handy."
 
+    @patch("app.agents.orchestrator.SettingsRepository")
+    @patch("app.agents.orchestrator.track_request", new_callable=AsyncMock)
+    @patch("app.llm.client.complete", new_callable=AsyncMock)
+    async def test_spoken_announcement_preserves_exclusion_content_and_origin(self, complete, _track, settings):
+        settings.get_value = AsyncMock(side_effect=lambda k, d=None: "auto" if k == "language" else d)
+        orchestrator, _ = self._make_orchestrator()
+        message = "Dinner is ready in the kitchen."
+        audience = "Announce everywhere except the bedroom"
+        request = f"{audience} that {message}"
+        complete.return_value = f"general-agent (96%): {message}\nsend-agent (95%): {audience}"
+        classifications, cached = await orchestrator._classify(request)
+        assert not cached
+        complete.assert_awaited_once()
+        prompt = complete.await_args.args[1][0]["content"]
+        assert "spoken announcement" in prompt
+        assert "all-rooms scope and any exclusions" in prompt
+        orchestrator._dispatch_single = AsyncMock(
+            side_effect=[
+                ("general-agent", message, {"speech": message}),
+                ("send-agent", "Sent.", {"speech": "Sent."}),
+            ]
+        )
+        origin = TaskContext(device_id="hallway-device", area_id="hallway")
+        await orchestrator._handle_sequential_send(classifications, request, "conv-123", [], None, origin)
+        content, delivery = orchestrator._dispatch_single.await_args_list
+        assert content.args[:2] == ("general-agent", message)
+        assert content.kwargs["incoming_context"].sequential_send
+        assert delivery.args[:2] == ("send-agent", f"{audience}{_CONTENT_SEPARATOR}{message}")
+        assert delivery.kwargs["incoming_context"].device_id == "hallway-device"
+
     async def test_sequential_send_sets_context_flag(self):
         orchestrator, _ = self._make_orchestrator()
         orchestrator._dispatch_single = AsyncMock(
