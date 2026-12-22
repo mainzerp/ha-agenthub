@@ -116,10 +116,18 @@ Live pipeline in board format — headings are columns, cards are
 - Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
   [Native countdowns](satellites.md#3-native-timers-and-reminders) use one
   HA list per selected device. Schema 60 extends factory visibility only.
-  Next, check the three Shows' list links and grant individual ringing
-  controls. Verify same-name timers on two Shows, display, pause, resume,
+  On `/dashboard/satellites`, **Check timers** reads one Show's native
+  countdowns and control status on demand. Next, check all three Shows,
+  grant individual ringing controls as needed and refresh the snapshots.
+  Verify same-name timers on two Shows, display, pause, resume,
   extend, cancel, one ring per expiry, local silence and unaffected reminders.
-  Hardware and live HA actions untested. Cross-device lists and escalation remain open.
+  TIM-06/07 support explicit room commands and household reads. Verify a
+  bedroom query from the kitchen, a house-wide list with one Show offline,
+  and a clarification when two Shows share a room. TIM-09 adds an optional
+  second satellite reminder. In **Satellites → Settings**, choose another
+  Show and five seconds. Stop one ring early and let another continue.
+  Expect zero then one announcement at the destination. Hardware and live HA
+  actions untested. Check the real registry links and sensor permissions next.
 - Satellites 5/7 — Music Assistant and multiroom · priority: P1 · area: agents
   The domain LLM selects playback and voice targets using [satellite context](../docs/architecture.md#satellite-device-context).
   Verify two Shows with music playing and stopped, separate voice volume,

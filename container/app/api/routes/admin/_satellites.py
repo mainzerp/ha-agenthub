@@ -16,16 +16,18 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import ConfigDict
 
 from app.agents.satellite_targeting import satellite_status
+from app.agents.timer_executor._diagnostics import native_timer_diagnostics
+from app.agents.timer_executor._native_target import _targets
 from app.db.repository import SatelliteProfileRepository, TraceSummaryRepository
 from app.entity.visibility import entity_is_visible
 from app.ha_client.devices import DeviceDirectory, get_device_directory
 from app.ha_client.pipeline_timings import parse_pipeline_run
 from app.ha_client.websocket import EntityRegistryInfo
-from app.models.satellite_profile import SatelliteProfile
+from app.models.satellite_profile import DEVICE_ID_PATTERN, SatelliteProfile
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +38,10 @@ _PIPELINE_TIMEOUT_S = 8.0
 _PIPELINE_RUN_LIMIT = 10
 _PIPELINE_UNAVAILABLE = "Assist diagnostics unavailable. Check the Home Assistant connection and administrator access."
 _TIMER_AGENT = "timer-agent"
+_TIMER_DIAGNOSTICS_TIMEOUT_S = 8.0
+_TIMER_UNAVAILABLE = "Native timer diagnostics unavailable. Check the Home Assistant connection and try again."
 _PLAYBACK_AGENTS = ("media-agent", "music-agent")
 _RELATION_ORDER = {"device": 0, "linked": 1, "music_assistant": 2, "room": 3}
-_DEVICE_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 
 class SatelliteProfileUpdate(SatelliteProfile):
@@ -305,6 +308,27 @@ async def get_satellite_pipeline_timings(
         raise HTTPException(503, _PIPELINE_UNAVAILABLE) from None
 
 
+@router.get("/satellites/timers")
+async def get_satellite_timers(
+    request: Request, response: Response, device_id: Annotated[str, Query(pattern=DEVICE_ID_PATTERN)]
+):
+    """Fetch one fresh native timer snapshot only when requested by an admin."""
+    client = getattr(request.app.state, "ha_client", None)
+    index = getattr(request.app.state, "entity_index", None)
+    if client is None or index is None:
+        raise HTTPException(503, _TIMER_UNAVAILABLE)
+    try:
+        async with asyncio.timeout(_TIMER_DIAGNOSTICS_TIMEOUT_S):
+            snapshot = await native_timer_diagnostics(client, index, device_id)
+    except Exception:
+        logger.debug("Native timer diagnostics failed", exc_info=True)
+        raise HTTPException(503, _TIMER_UNAVAILABLE) from None
+    if snapshot is None:
+        raise HTTPException(404, "No unique satellite is visible to the timer agent for this device.")
+    response.headers["Cache-Control"] = "no-store"
+    return snapshot
+
+
 @router.get("/satellites")
 async def get_satellites_overview(request: Request):
     """List Assist satellites with room, availability, players, visibility and recent activity."""
@@ -523,11 +547,41 @@ async def _require_indexed_player(entity_index: Any, field: str, entity_id: str)
         raise HTTPException(status_code=400, detail=f"{field} {entity_id} is not an indexed media_player")
 
 
+async def _require_timer_escalation(ha_client: Any, entity_index: Any, source: str, target: str) -> None:
+    """Check both device links using the same exact, visible controls as timer execution."""
+    if source == target:
+        raise HTTPException(400, "Choose another satellite for timer escalation.")
+    if entity_index is None:
+        raise HTTPException(503, _TIMER_UNAVAILABLE)
+    try:
+        async with asyncio.timeout(_TIMER_DIAGNOSTICS_TIMEOUT_S):
+            if not await _targets(ha_client, entity_index, source, "binary_sensor"):
+                raise HTTPException(400, "The timer agent needs one visible satellite and Timer ringing sensor here.")
+            destination = await _targets(ha_client, entity_index, target)
+            if not destination:
+                raise HTTPException(400, "Select a unique destination satellite visible to the timer agent.")
+            row = await ha_client.get_state(destination[0])
+    except HTTPException:
+        raise
+    except Exception:
+        logger.debug("Could not validate timer escalation", exc_info=True)
+        raise HTTPException(503, _TIMER_UNAVAILABLE) from None
+    if not isinstance(row, dict) or row.get("entity_id", destination[0]) != destination[0]:
+        raise HTTPException(503, _TIMER_UNAVAILABLE)
+    attrs = row.get("attributes")
+    features = attrs.get("supported_features") if isinstance(attrs, dict) else None
+    status = satellite_status(row.get("state"), features)
+    if not status.available or status.supports_announce is None:
+        raise HTTPException(503, "Cannot verify announcement support on the destination satellite.")
+    if not status.supports_announce:
+        raise HTTPException(400, "The destination satellite does not support announcements.")
+
+
 @router.put("/satellites/{device_id}/profile")
 async def put_satellite_profile(
     request: Request,
     payload: SatelliteProfileUpdate,
-    device_id: Annotated[str, Path(pattern=_DEVICE_ID_PATTERN)],
+    device_id: Annotated[str, Path(pattern=DEVICE_ID_PATTERN)],
 ) -> dict[str, Any]:
     """Replace a satellite's full profile (a missing field means null); all-null deletes the stored row.
 
@@ -541,10 +595,24 @@ async def put_satellite_profile(
         stored = await SatelliteProfileRepository.save(device_id, profile)
         logger.info("Satellite profile for device %s cleared", device_id)
         return {"device_id": device_id, "profile": _profile_payload(stored)}
-    registry = await _trusted_registry(getattr(request.app.state, "ha_client", None))
+    previous = None
+    if "timer_escalation" in payload.model_fields_set:
+        previous = await SatelliteProfileRepository.get(device_id)
+        # Silencing future alerts must still work when an existing player or device is offline.
+        if previous.timer_escalation is not None and profile == previous.model_copy(update={"timer_escalation": None}):
+            stored = await SatelliteProfileRepository.save(device_id, profile)
+            return {"device_id": device_id, "profile": _profile_payload(stored)}
+    ha_client = getattr(request.app.state, "ha_client", None)
+    registry = await _trusted_registry(ha_client)
     if registry is not None and not _has_satellite(registry, device_id):
         raise HTTPException(status_code=404, detail=f"Device {device_id} has no Assist satellite entity")
     entity_index = getattr(request.app.state, "entity_index", None)
+    if profile.timer_escalation is not None and (
+        previous is None or previous.timer_escalation != profile.timer_escalation
+    ):
+        if registry is None:
+            raise HTTPException(503, _TIMER_UNAVAILABLE)
+        await _require_timer_escalation(ha_client, entity_index, device_id, profile.timer_escalation.target_device_id)
     if profile.preferred_player is not None:
         await _require_indexed_player(entity_index, "preferred_player", profile.preferred_player)
     if profile.linked_player is not None:

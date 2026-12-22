@@ -1059,7 +1059,7 @@ async def setup_entity_observers(
 ) -> None:
     """Set up WebSocket client, state/registry event handlers, deferred hidden sync, periodic sync.
 
-    Stores ``ws_client``, ``ws_task``, ``flush_task``, ``sync_task`` on ``app.state``.
+    Stores ``ws_client``, ``timer_escalation_monitor``, ``ws_task``, ``flush_task`` and ``sync_task`` on ``app.state``.
     Must be called *after* ``setup_cache`` so ``cache_manager`` is available for registry invalidation.
     """
     # Action-cache rows rejected by the visibility recheck are kept (never
@@ -1070,9 +1070,11 @@ async def setup_entity_observers(
 
     ws_client = getattr(app.state, "ws_client", None)
     if ws_client is None:
+        from app.agents.timer_escalation import TimerEscalationMonitor
         from app.ha_client.websocket import HAWebSocketClient
 
         ws_client = HAWebSocketClient()
+        app.state.timer_escalation_monitor = TimerEscalationMonitor(ha_client, entity_index)
         entity_update_queue: asyncio.Queue = asyncio.Queue()
 
         async def _flush_entity_updates() -> None:
@@ -1118,6 +1120,15 @@ async def setup_entity_observers(
             # it. The first snapshot is fetched after the hidden list.
             if not _hidden_ids_loaded(ha_client) and not entity_index_snapshot_loaded(entity_index):
                 return
+
+            # Keep HA lookups and delayed delivery off the WebSocket receive loop.
+            if entity_id.startswith("binary_sensor."):
+                monitor = app.state.timer_escalation_monitor
+                if monitor is not None:
+                    try:
+                        monitor.on_state_changed(event)
+                    except Exception:
+                        logger.warning("Timer escalation event failed", exc_info=True)
 
             if new_state is None and old_state is not None:
                 await entity_index.remove_async(entity_id)

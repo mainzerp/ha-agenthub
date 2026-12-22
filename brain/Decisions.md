@@ -20,6 +20,29 @@ configured mappings or visible satellites and refuse ambiguous selections
 because a wrong guess can expose a private message. Skip the known source
 on household broadcasts to avoid repeating the message to the caller.
 
+## 2026-12-22 — Remind one other satellite about a continuous ring
+
+The ESPHome sensor describes a ringing device, so simultaneous alerts share
+one reminder. Use the existing state stream and recheck the original change
+time before speaking. This avoids polling and prevents a missed stop during
+reconnect from triggering a reminder for a later timer. An explicit destination
+keeps the reminder out of other rooms and avoids starting another timer.
+
+## 2026-12-21 — Allow household timer reads and single-device changes
+
+A room can contain multiple Shows with identically named timers, and one
+may be temporarily offline. Let the LLM request an explicit room or a
+household read. Group results by visible device and flag missing readings.
+Require one unambiguous device before changing a countdown, even if only
+one of several matching devices is online. Keep ordinary requests local.
+
+## 2026-12-21 — Load native timer diagnostics on demand
+
+Reading timer lists for every satellite on each overview refresh would add HA
+traffic even when nobody is checking timers. Fetch one device on request and
+show the snapshot time. Share the executor's device and visibility checks so
+the report reflects which controls the timer agent can actually use.
+
 ## 2026-12-21 — Give each satellite countdown one owner
 
 A lost HA response can hide a successful start. Choose the owner before

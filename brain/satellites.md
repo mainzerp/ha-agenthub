@@ -52,6 +52,10 @@ can show names, remaining time and paused state when **Timers on screen** is ena
 is a device operation. One stop ends all simultaneous rings on that Show.
 
 The container implements TIM-01/03/04/05/08/10 for a single selected satellite.
+TIM-06/07 add explicit room selection and household queries across visible satellites.
+Check `python -m pytest -q tests/test_timer_cross_room.py tests/test_timer_destinations.py tests/test_timer_multi_read.py` from `container/`.
+TIM-09 adds an [optional reminder on another satellite](../docs/user-guide.md#timer-reminders-on-another-satellite).
+From `container/`, check `python -m pytest -q tests/test_timer_escalation.py tests/test_timer_escalation_lifecycle.py`.
 TIM-02 depends on the device display setting and still needs hardware verification.
 See [timer usage](../docs/user-guide.md#native-satellite-countdowns) and the
 [HA creation response](https://www.home-assistant.io/actions/timer_list.create_timer/).

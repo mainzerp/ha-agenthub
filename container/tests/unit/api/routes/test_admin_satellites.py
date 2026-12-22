@@ -11,8 +11,9 @@ import pytest
 from fastapi import FastAPI
 
 from app.api.routes.admin import _satellites
-from app.db.repositories.satellite_profile import SatelliteProfileRepository
+from app.db.repositories.satellite_profile import SatelliteProfileRepository, invalidate_satellite_profile_cache
 from app.db.repositories.trace import TraceSummaryRepository
+from app.entity import visibility
 from app.ha_client.devices import DeviceDirectory, DeviceOrigin
 from app.ha_client.websocket import parse_entity_registry_rows
 from app.models.satellite_profile import SatelliteProfile
@@ -705,6 +706,190 @@ async def test_put_profile_rejects_player_missing_from_index(profiles):
     assert response.status_code == 400
     assert "media_player.gone" in response.json()["detail"]
     _satellites.SatelliteProfileRepository.save.assert_not_called()
+
+
+async def test_native_timer_snapshot_only_on_explicit_request(monkeypatch):
+    request, ha, index = _request()
+    snapshot = {"device_id": "dev1", "timers": [{"name": "Tea", "status": "paused", "remaining": 30}]}
+    read = AsyncMock(return_value=snapshot)
+    monkeypatch.setattr(_satellites, "native_timer_diagnostics", read)
+    async with _client(request) as client:
+        assert (await client.get("/api/admin/satellites")).status_code == 200
+        read.assert_not_awaited()
+        for _ in range(2):
+            response = await client.get("/api/admin/satellites/timers", params={"device_id": "dev1"})
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json() == snapshot
+    assert read.await_args_list == [call(ha, index, "dev1")] * 2
+
+
+@pytest.mark.parametrize("params", [{}, {"device_id": ""}, {"device_id": "a/b"}, {"device_id": "a" * 65}])
+async def test_native_timer_snapshot_rejects_invalid_device_before_lookup(monkeypatch, params):
+    request, _, _ = _request()
+    read = AsyncMock()
+    monkeypatch.setattr(_satellites, "native_timer_diagnostics", read)
+    async with _client(request) as client:
+        response = await client.get("/api/admin/satellites/timers", params=params)
+    assert response.status_code == 422
+    read.assert_not_awaited()
+
+
+async def test_native_timer_snapshot_rejects_invisible_device_and_sanitizes_ha_failure(monkeypatch):
+    request, _, _ = _request()
+    read = AsyncMock(side_effect=[None, RuntimeError("private timer name")])
+    monkeypatch.setattr(_satellites, "native_timer_diagnostics", read)
+    async with _client(request) as client:
+        for status in (404, 503):
+            response = await client.get("/api/admin/satellites/timers?device_id=dev1")
+            assert response.status_code == status
+            assert "private timer name" not in response.text
+
+
+async def test_native_timer_snapshot_bounds_slow_reads(monkeypatch):
+    request, _, _ = _request()
+
+    async def blocked(*args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(_satellites, "native_timer_diagnostics", blocked)
+    monkeypatch.setattr(_satellites, "_TIMER_DIAGNOSTICS_TIMEOUT_S", 0.01)
+    async with _client(request) as client:
+        response = await client.get("/api/admin/satellites/timers?device_id=dev1")
+    assert response.status_code == 503
+
+
+_PROFILE_URL = "/api/admin/satellites/dev1/profile"
+_RING_SENSOR = "binary_sensor.timer_alert"
+_DESTINATION = "assist_satellite.hall"
+
+
+@pytest.fixture
+def escalation(monkeypatch, stored_profiles):
+    rules = visibility._VisibilityRules(domain_include={"assist_satellite"}, entity_include={_RING_SENSOR})
+    monkeypatch.setattr(visibility, "_get_cached_rules", AsyncMock(return_value=rules))
+    rows = [
+        *_registry_rows(),
+        _row(_RING_SENSOR, "AA:BB:CC:DD:EE:FF/0/binary_sensor/Timer ringing", "esphome", "dev1"),
+        _row(_DESTINATION, "hall-assist", "esphome", "dev2"),
+    ]
+    entries = [
+        *_entries(),
+        SimpleNamespace(entity_id=_RING_SENSOR, friendly_name="Timer ringing", area="kitchen"),
+        SimpleNamespace(entity_id=_DESTINATION, friendly_name="Hall", area="hall"),
+    ]
+    request, ha, index = _request(rows=rows, entries=entries)
+    index.get_by_id = Mock(side_effect=AssertionError)
+    ha.get_state = AsyncMock(
+        return_value={"entity_id": _DESTINATION, "state": "idle", "attributes": {"supported_features": 1}}
+    )
+    ha.call_service = AsyncMock()
+    return SimpleNamespace(request=request, ha=ha, rows=rows, rules=rules)
+
+
+async def test_escalation_is_opt_in_persisted_and_clearable_when_offline(escalation):
+    payload = {"preferred_player": SONOS, "timer_escalation": {"target_device_id": "dev2"}}
+    async with _client(escalation.request) as client:
+        response = await client.put(_PROFILE_URL, json=payload)
+        assert response.status_code == 200
+        saved = response.json()["profile"]
+        assert saved["timer_escalation"] == {"target_device_id": "dev2", "delay_seconds": 30}
+        escalation.ha.get_state.assert_awaited_once_with(_DESTINATION)
+        invalidate_satellite_profile_cache()
+        overview = (await client.get("/api/admin/satellites")).json()
+        by_device = {sat["device_id"]: sat["profile"] for sat in overview["satellites"]}
+        assert by_device["dev1"] == saved
+        assert "timer_escalation" not in by_device["dev2"]
+        escalation.ha.get_state.side_effect = TimeoutError
+        saved["preferred_player"] = PLAYER
+        assert (await client.put(_PROFILE_URL, json=saved)).status_code == 200
+        saved["timer_escalation"]["delay_seconds"] = 60
+        assert (await client.put(_PROFILE_URL, json=saved)).status_code == 503
+        assert (await SatelliteProfileRepository.get("dev1")).timer_escalation.delay_seconds == 30
+        escalation.ha.get_entity_registry.side_effect = TimeoutError
+        saved["timer_escalation"] = None
+        assert (await client.put(_PROFILE_URL, json=saved)).status_code == 200
+    invalidate_satellite_profile_cache()
+    assert await SatelliteProfileRepository.get("dev1") == SatelliteProfile(preferred_player=PLAYER)
+    escalation.ha.call_service.assert_not_awaited()
+
+
+@pytest.mark.parametrize("seconds", [5, 600])
+async def test_escalation_only_profile_survives_without_player_then_clears(escalation, seconds):
+    setting = {"target_device_id": "dev2", "delay_seconds": seconds}
+    async with _client(escalation.request) as client:
+        response = await client.put(_PROFILE_URL, json={"timer_escalation": setting})
+        assert response.status_code == 200 and response.json()["profile"]["timer_escalation"] == setting
+        assert not (await SatelliteProfileRepository.get("dev1")).is_empty()
+        escalation.ha.get_entity_registry.side_effect = TimeoutError
+        assert (await client.put(_PROFILE_URL, json={})).status_code == 200
+    assert "dev1" not in await SatelliteProfileRepository.list_all()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {},
+        {"target_device_id": "a/b"},
+        {"target_device_id": "a" * 65},
+        {"target_device_id": "dev2", "unexpected": True},
+        *({"target_device_id": "dev2", "delay_seconds": delay} for delay in (4, 601, True, 30.5, "30")),
+    ],
+)
+async def test_invalid_timer_escalation_rejected_before_save(invalid):
+    request, ha, _ = _request()
+    async with _client(request) as client:
+        assert (await client.put(_PROFILE_URL, json={"timer_escalation": invalid})).status_code == 422
+    ha.get_entity_registry.assert_not_awaited()
+    _satellites.SatelliteProfileRepository.save.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [
+        ("self", 400),
+        ("player", 400),
+        ("ambiguous", 400),
+        ("denied_sensor", 400),
+        ("denied_source", 400),
+        ("denied_target", 400),
+        ("stale", 400),
+        ("unsupported", 400),
+        ("offline", 503),
+        ("no_features", 503),
+        ("wrong_state", 503),
+        ("cold", 503),
+    ],
+)
+async def test_timer_escalation_requires_trusted_visible_devices_and_target_capability(escalation, case, status):
+    ha = escalation.ha
+    target = {"self": "dev1", "player": "sonos1"}.get(case, "dev2")
+    if case == "ambiguous":
+        extra = _row("assist_satellite.second", "second", "esphome", "dev2")
+        ha.get_entity_registry.return_value = parse_entity_registry_rows([*escalation.rows, extra])
+    elif case == "denied_sensor":
+        escalation.rules.entity_include.clear()
+    elif case in {"denied_source", "denied_target"}:
+        escalation.rules.domain_include = {"media_player"}
+        escalation.rules.entity_include.add(SAT if case == "denied_target" else _DESTINATION)
+    elif case == "stale":
+        ha.cached_entities_for_device = Mock(return_value=None)
+    elif case == "unsupported":
+        ha.get_state.return_value["attributes"]["supported_features"] = 2
+    elif case == "offline":
+        ha.get_state.return_value["state"] = "unavailable"
+    elif case == "no_features":
+        ha.get_state.return_value["attributes"] = {}
+    elif case == "wrong_state":
+        ha.get_state.return_value["entity_id"] = SAT
+    elif case == "cold":
+        ha.hidden_entity_ids_loaded = False
+    async with _client(escalation.request) as client:
+        response = await client.put(_PROFILE_URL, json={"timer_escalation": {"target_device_id": target}})
+    assert response.status_code == status
+    assert _RING_SENSOR not in response.text and _DESTINATION not in response.text
+    assert "dev1" not in await SatelliteProfileRepository.list_all()
+    ha.call_service.assert_not_awaited()
 
 
 async def test_put_profile_without_entity_index_is_unavailable(profiles):

@@ -24,6 +24,7 @@ from ._helpers import (
 )
 from ._native import try_native_timer
 from ._reads import _handle_read_action
+from ._scope import resolve_timer_scope
 from ._timers import (
     _cancel_timer,
     _delayed_action,
@@ -106,6 +107,20 @@ async def execute_timer_action(
             "new_state": None,
             "speech": f"Unknown timer action: {action_name}",
         }
+    params = action.get("parameters") or {}
+    if "target_area" in action or "timer_scope" in action:
+        return {
+            "success": False,
+            "voice_followup": True,
+            "cacheable": False,
+            "speech": "Which room or satellite should I use?",
+        }
+    if "target_area" in params or "timer_scope" in params:
+        target = await resolve_timer_scope(action, ha_client, entity_index)
+        if isinstance(target, dict):
+            return target
+        device_id, area_id = target.device_id, target.area_id
+
     result = await try_native_timer(action, ha_client, entity_index, device_id=device_id, area_id=area_id)
     if result is not None:
         return result

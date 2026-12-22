@@ -161,6 +161,8 @@ Domain-agent result rules (`app/agents/actionable.py`, `app/agents/action_execut
 - `_native.py` calls `timer_list.create_timer` directly and requires the list's returned `timer_id`. An uncertain write ends the request without replay or scheduler fallback.
 - For a device, active and paused HA timers and scheduler rows with that `origin_device_id` share one selection by label or original duration. Ambiguous changes ask for clarification. Native changes use the ID from `get_timers` and verify the resulting list. The admin timer API continues to manage scheduler rows.
 - `stop_timer_ringing` checks dedicated visible ESPHome controls on that device, presses only while the sensor is on and checks for off. No media command is issued.
+- The LLM supplies one explicit destination in `parameters`. `target_satellite` names a device. For plain countdowns, `target_area` matches an HA area name or ID after normalization. A room change requires exactly one visible satellite and that device must be online. `timer_scope: "all"` is accepted only for `list_timers` and `query_timer`.
+- `_destinations.py` checks the current registry and timer-agent visibility. `_multi_read.py` combines a single scheduler read restricted by origin device with active and paused native timers. Up to three devices are queried concurrently with a 2.5-second read budget including queue time. `metadata.timer_summary` records device and match counts, missing sources and partial results. The reply returns to the requesting device.
 
 When an internal scheduler alarm fires with `briefing=true`, the
 background path stays orchestrator-owned: the scheduler emits an
@@ -616,7 +618,9 @@ request has priority over this history (`app/agents/turn_scope.py`):
   loads every row once into process memory and updates that copy on each write,
   so the voice path reads profiles without database I/O. A corrupt row reads as
   an empty profile.
-- Profile fields only add candidate facts the agent may see; a hidden player
+- `timer_escalation` opts a source device into one reminder per continuous native timer ring. `TimerEscalationMonitor` filters the existing HA state stream by the dedicated ESPHome sensor identity. Only an observed `off` to `on` transition with a timestamp starts a wait. The monitor cancels on stop, removal, unknown state or shutdown. It never restores pending waits after a restart.
+- Before delivery the monitor checks the saved profile, notification TTS, current device links and timer-agent visibility, the same `on` interval (`last_changed`), and an idle target with announcement support. It attempts `assist_satellite.announce` once on that device. The source keeps ringing independently. There is no player fallback or voice follow-up.
+- Player profile fields only add candidate facts the agent may see. A hidden player
   is never labelled and the LLM still chooses the target. A failed profile
   read drops only the profile facts, not the other defaults.
   - `linked_player` marks a player that plays through the satellite's speaker

@@ -27,19 +27,20 @@ async def _visible(entity_index: Any, entity_id: str) -> bool:
     return result.get("entity_id") == entity_id and result["metadata"]["resolution_path"] == "exact_entity_id"
 
 
-async def _state(ha_client: Any, entity_id: str, *, require_create: bool = False) -> str | None:
-    row = await ha_client.get_state(entity_id)
+def _supports_create(row: dict) -> bool:
+    # Home Assistant TimerListEntityFeature.CREATE_TIMER is bit 0.
+    attributes = row.get("attributes", {})
+    if not isinstance(attributes, dict):
+        return False
+    if "supported_features" not in attributes:
+        return True
+    features = attributes["supported_features"]
+    return type(features) is int and features >= 0 and bool(features & 1)
+
+
+def _state_value(row: Any, entity_id: str) -> str | None:
     if not isinstance(row, dict) or row.get("entity_id", entity_id) != entity_id:
         return None
-    if require_create:
-        # Home Assistant TimerListEntityFeature.CREATE_TIMER is bit 0.
-        attributes = row.get("attributes", {})
-        if not isinstance(attributes, dict):
-            return None
-        if "supported_features" in attributes:
-            features = attributes["supported_features"]
-            if type(features) is not int or features < 0 or not features & 1:
-                return None
     value = row.get("state")
     if not isinstance(value, str) or not value.strip() or value == "unavailable":
         return None
@@ -49,8 +50,16 @@ async def _state(ha_client: Any, entity_id: str, *, require_create: bool = False
     return value
 
 
-async def _targets(ha_client: Any, entity_index: Any, device_id: str, *domains: str) -> list[str] | None:
-    if not device_id or entity_index is None or ha_client is None:
+async def _state(ha_client: Any, entity_id: str, *, require_create: bool = False) -> str | None:
+    row = await ha_client.get_state(entity_id)
+    value = _state_value(row, entity_id)
+    if value and require_create and not _supports_create(row):
+        return None
+    return value
+
+
+async def _device_registry(ha_client: Any, device_id: str) -> EntityRegistryInfo | None:
+    if not device_id or ha_client is None:
         return None
     registry = await ha_client.get_entity_registry()
     if not isinstance(registry, EntityRegistryInfo):
@@ -60,14 +69,27 @@ async def _targets(ha_client: Any, entity_index: Any, device_id: str, *domains: 
     current = getattr(ha_client, "cached_entities_for_device", None)
     if current is not None and current(device_id) != members:
         return None
+    return registry
+
+
+def _candidates(registry: EntityRegistryInfo, device_id: str, domain: str) -> list[str]:
     controls = {"button": registry.stop_ringing_ids, "binary_sensor": registry.timer_ringing_ids}
+    return [
+        eid
+        for eid in registry.entities_by_device.get(device_id, ())
+        if eid.startswith(f"{domain}.") and (domain not in controls or eid in controls[domain])
+    ]
+
+
+async def _targets(ha_client: Any, entity_index: Any, device_id: str, *domains: str) -> list[str] | None:
+    if entity_index is None:
+        return None
+    registry = await _device_registry(ha_client, device_id)
+    if registry is None:
+        return None
     targets = []
     for domain in ("assist_satellite", *domains):
-        candidates = [
-            eid
-            for eid in members
-            if eid.startswith(f"{domain}.") and (domain not in controls or eid in controls[domain])
-        ]
+        candidates = _candidates(registry, device_id, domain)
         if len(candidates) != 1 or not await _visible(entity_index, candidates[0]):
             return None
         targets.append(candidates[0])

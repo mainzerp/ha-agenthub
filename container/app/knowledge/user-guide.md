@@ -334,9 +334,27 @@ On Home Assistant 2026.12 or later, a compatible Assist satellite can display an
 - Try “Set a tea timer for five minutes”, “Pause the tea timer”, “Resume it”, “Add a minute to the tea timer” and “How long is left?”. If a change cannot be confirmed, check the device's timers before repeating it.
 - “Cancel the tea timer” cancels a countdown. “Silence the ringing timer” stops **all current timer rings on that Show**. To enable this, grant `timer-agent` access to that Show's **Timer ringing** sensor and **Stop ringing** button individually in its visibility settings.
 
+To verify the setup, open **Satellites**, find the device and select **Native timers → Check timers**. The report shows its timer list, ringing sensor, stop button and the time left on active or paused native timers. **Refresh timers** takes another snapshot. The remaining times stay fixed between checks. **Hide** closes the report.
+
+If a control says **Not visible**, check that device's [timer-agent visibility rules](configuration.md). A failed list read leaves the timer count unknown. This check never starts a countdown or silences a ring.
+
+### Timer reminders on another satellite
+
+To hear a reminder in another room when a native timer keeps ringing, open **Satellites** and find the device that rings. Under **Settings → Timer reminder on another satellite**, select a different satellite, set the delay (5–600 seconds, default 30) and save. Choose **Off** to disable reminders. This is the default.
+
+- Give `timer-agent` access to both satellites and the source's **Timer ringing** sensor. The stop button is optional for reminders. Enable spoken notifications and choose a destination that supports announcements.
+- The delay starts when AgentHub observes ringing. Stopping it early cancels the reminder. Multiple simultaneous rings on that device share one reminder. The original timer continues independently.
+- A busy or unavailable destination is skipped. AgentHub never redirects or retries the announcement. Restarting AgentHub clears pending reminders. Scheduler alarms and reminders are unaffected.
+
+### Timers in other rooms
+
+- Ask “Which timers are running in the bedroom?” or “How long is left on the tea timer in the kitchen?” Use the room name from Home Assistant.
+- Ask “Which timers are running in the whole house?” for active and paused native and AgentHub timers linked to visible satellites. The answer groups them by device and mentions any incomplete readings. Timers without a satellite are outside this list.
+- Say “Pause the tea timer in the kitchen” or “Silence the timer ringing in the bedroom” to control one satellite. If several satellites share the room, name the specific satellite when asked. A household request cannot change multiple devices.
+
 ### Timer and alarm behavior by voice or chat
 
-- **Unnamed references.** A timer set without a name ("a timer for 5 minutes") is labelled by its duration ("5 minutes timer") and can be addressed that way ("the 5-minute timer", "den Fünf-Minuten-Timer"). "Cancel the timer" or "add 5 minutes" acts on the only running timer; with several, the assistant asks which one and lists each with its time left. This applies to cancel, pause, resume, finish and extend. On a satellite, timer queries and changes stay on the selected device even if it shares a room with another. Without a device, AgentHub searches scheduler timers in the current room first, then other rooms. Timer commands never change alarms.
+- **Unnamed references.** A timer set without a name ("a timer for 5 minutes") is labelled by its duration ("5 minutes timer") and can be addressed that way ("the 5-minute timer", "den Fünf-Minuten-Timer"). "Cancel the timer" or "add 5 minutes" acts on the only running timer; with several, the assistant asks which one and lists each with its time left. This applies to cancel, pause, resume, finish and extend. Without an explicit destination, a satellite checks only its own timers. With no device or destination, AgentHub searches scheduler timers in the current room first, then other rooms. Timer commands never change alarms.
 - **Pause and resume.** Pausing keeps the remaining time; resuming continues from there. Paused scheduler timers stay paused across AgentHub restarts until resumed or cancelled.
 - **Snooze.** Snoozing rings once after the snooze time (default 5 minutes). It never ends a recurring alarm series, and snoozing without a name never stops other running timers; snoozing a named scheduler countdown replaces that countdown. Snooze leaves native timers untouched.
 - **Alarm dates.** "Wake me tomorrow at 7" or "Monday at 6:30" ring on that day in the Home Assistant timezone, including across daylight-saving changes. A weekly alarm, also every other week, first rings on its next listed weekday. A day without a time ("set an alarm for tomorrow") makes the assistant ask for the time. "Cancel my alarm for tomorrow" considers only that day's alarms, and asks when there are several.

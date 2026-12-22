@@ -72,6 +72,15 @@ async def _teardown_steps(app: FastAPI) -> None:
     entity_index_init_task = getattr(app.state, "entity_index_init_task", None)
     timer_scheduler = getattr(app.state, "timer_scheduler", None)
 
+    timer_escalation_monitor = getattr(app.state, "timer_escalation_monitor", None)
+    if timer_escalation_monitor is not None:
+        # Disarm the live listener before yielding to pending task cleanup.
+        app.state.timer_escalation_monitor = None
+        try:
+            await timer_escalation_monitor.stop()
+        except Exception:
+            logger.warning("TimerEscalationMonitor.stop failed", exc_info=True)
+
     if alarm_monitor:
         await alarm_monitor.stop()
 

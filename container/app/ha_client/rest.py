@@ -850,6 +850,15 @@ class HARestClient:
             return False
         return entity_id in registry.assistant_volume_ids
 
+    def timer_ringing_device_hint(self, entity_id: str) -> str | None:
+        """Filter sensor events locally. Always revalidate ownership and access before announcing."""
+        registry = self._registry_last_good.get("entity_registry")
+        if not isinstance(registry, EntityRegistryInfo) or entity_id not in registry.timer_ringing_ids:
+            return None
+        if entity_id in registry.hidden_ids:
+            return None
+        return registry.device_ids.get(entity_id)
+
     def cached_device_id_for_entity(self, entity_id: str) -> str | None:
         """Read a playback entity's device from the unexpired registry snapshot.
 

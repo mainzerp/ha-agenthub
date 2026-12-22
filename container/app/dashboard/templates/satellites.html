@@ -12,7 +12,7 @@
 
     <div class="page-header">
         <div class="page-header-text">
-            <p class="page-subtitle">Home Assistant Assist satellites (for example Echo Shows running ESPHome firmware) with their room, availability, capabilities, associated media players and agent visibility. Links between a satellite and its players come from the Home Assistant device and entity registries. Auto-refreshes every 30s while this tab is visible.</p>
+            <p class="page-subtitle">Home Assistant Assist satellites (for example Echo Shows running ESPHome firmware) with their room, availability, capabilities, associated media players and agent visibility. Links between a satellite and its players come from the Home Assistant device and entity registries. The overview refreshes every 30s while this tab is visible. Timer snapshots and pipeline timings refresh on demand.</p>
         </div>
         <div class="page-actions gap-sm">
             <span class="text-muted" x-show="loaded" x-text="satellites.length + ' satellite(s)'"></span>
@@ -143,6 +143,60 @@
                     </div>
                 </div>
 
+                <section class="sat-section" x-data="timerPanel()" :aria-labelledby="'sat-timers-' + sat.device_id">
+                    <div class="flex-between flex-wrap gap-sm">
+                        <h3 class="metric-label m-0" :id="'sat-timers-' + sat.device_id">Native timers</h3>
+                        <div class="sat-settings-row">
+                            <button type="button" class="btn btn-sm btn-secondary" @click="checkTimers(sat.device_id)"
+                                    :disabled="checking || !sat.device_id" :aria-controls="'sat-timer-report-' + sat.device_id"
+                                    x-text="checking ? 'Checking...' : snapshot ? 'Refresh timers' : 'Check timers'">Check timers</button>
+                            <button type="button" class="btn btn-sm btn-secondary" x-cloak x-show="checking || snapshot || timerError"
+                                    @click="hideTimers()" :aria-label="'Hide timers for ' + (sat.name || sat.device_id)">Hide</button>
+                        </div>
+                    </div>
+                    <div :id="'sat-timer-report-' + sat.device_id" :aria-busy="checking">
+                        <p x-cloak x-show="timerError" class="alert alert-error mt-sm mb-0" role="alert" x-text="timerError"></p>
+                        <template x-if="snapshot">
+                            <div class="text-sm">
+                                <div class="flex-between flex-wrap gap-xs mt-sm" role="status">
+                                    <strong x-text="timerSummary()"></strong>
+                                    <span class="text-muted text-xs" x-text="'Snapshot ' + checkedAt"></span>
+                                </div>
+                                <template x-for="(timer, index) in (snapshot.timers || [])" :key="index">
+                                    <div class="flex-between flex-wrap gap-sm mt-sm">
+                                        <span class="min-w-0" x-text="timer.name || timerClock(timer.created_duration) + ' timer'"></span>
+                                        <div class="sat-chips">
+                                            <span class="badge" :class="timer.status === 'paused' ? 'badge-yellow' : 'badge-green'"
+                                                  x-text="timer.status === 'paused' ? 'Paused' : 'Active'"></span>
+                                            <span class="text-mono tabular-nums" x-text="timerClock(timer.remaining) + ' left'"></span>
+                                        </div>
+                                    </div>
+                                </template>
+                                <div class="sat-chips mt-md">
+                                    <span class="badge" :class="snapshot.can_create ? 'badge-green' : 'badge-muted'"
+                                          x-text="snapshot.can_create ? 'Can start timers' : 'Start unavailable'"></span>
+                                    <span class="badge" :class="snapshot.can_stop ? 'badge-green' : 'badge-muted'"
+                                          x-text="snapshot.can_stop ? 'Can silence rings' : 'Silencing unavailable'"></span>
+                                    <span class="badge" :class="snapshot.ringing ? 'badge-yellow' : 'badge-muted'"
+                                          x-text="snapshot.ringing == null ? 'Ringing unknown' : snapshot.ringing ? 'Ringing' : 'Quiet'"></span>
+                                </div>
+                                <template x-for="row in controls" :key="row.label">
+                                    <div class="flex-between flex-wrap gap-xs mt-sm">
+                                        <div class="min-w-0">
+                                            <div x-text="row.label"></div>
+                                            <span class="sat-entity-id" x-show="row.id" x-text="row.id"></span>
+                                        </div>
+                                        <span class="badge" :class="row.cls" x-text="row.status"></span>
+                                    </div>
+                                </template>
+                                <p class="alert alert-warning mt-sm mb-0" x-show="controls.some(row => row.hidden)">
+                                    Check the timer-agent visibility rules. Include only the individual entities needed on this device.
+                                </p>
+                            </div>
+                        </template>
+                    </div>
+                </section>
+
                 <div class="sat-section">
                     <div class="metric-label">Media players</div>
                     <p class="text-muted text-sm m-0" x-show="!sat.players || sat.players.length === 0">No media player is linked to this device or room.</p>
@@ -260,8 +314,43 @@
                         </select>
                         <div class="form-hint">A player that plays through this device's speaker, for example its Music Assistant player, when it is not linked automatically. The assistant then treats it and the device's own player as one playback.</div>
                     </div>
+                    <div class="form-group">
+                        <label class="form-label" :for="'sat-timer-target-' + sat.device_id">Timer reminder on another satellite</label>
+                        <select class="form-select sat-settings-select" :id="'sat-timer-target-' + sat.device_id"
+                                :disabled="isSaving(sat)" @change="setDraft(sat, 'timerTarget', $event.target.value)">
+                            <option value="" :selected="!draftValue(sat, 'timerTarget')">Off</option>
+                            <template x-if="missingTimerTarget(sat)">
+                                <option :value="draftValue(sat, 'timerTarget')" selected disabled
+                                        x-text="'Unavailable (' + runDevice(draftValue(sat, 'timerTarget')) + ')'"></option>
+                            </template>
+                            <template x-for="target in timerTargets(sat)" :key="target.device_id">
+                                <option :value="target.device_id" :selected="draftValue(sat, 'timerTarget') === target.device_id"
+                                        x-text="target.name + (target.area_name ? ' (' + target.area_name + ')' : '')"></option>
+                            </template>
+                        </select>
+                        <div class="form-hint">Send one announcement if a native timer here is still ringing after the delay.</div>
+                        <div class="form-hint" x-show="!draftValue(sat, 'timerTarget') && !timerTargets(sat).length">
+                            No other available satellite is visible to the timer agent and supports announcements.
+                        </div>
+                    </div>
+                    <div class="form-group" x-show="draftValue(sat, 'timerTarget')" x-cloak>
+                        <label class="form-label" :for="'sat-timer-delay-' + sat.device_id">Reminder delay in seconds</label>
+                        <input type="number" class="form-input" min="5" max="600" step="1" inputmode="numeric"
+                               :id="'sat-timer-delay-' + sat.device_id" :disabled="isSaving(sat) || !draftValue(sat, 'timerTarget')"
+                               :value="draftValue(sat, 'timerDelay')" @input="setDraft(sat, 'timerDelay', $event.target.value)"
+                               :aria-invalid="!validTimerDelay(sat)" :aria-describedby="'sat-timer-hint-' + sat.device_id">
+                        <div class="form-hint" :id="'sat-timer-hint-' + sat.device_id">
+                            Use 5 to 600 seconds. The timer agent needs access to this device's Timer ringing sensor.
+                        </div>
+                        <div class="alert alert-error mt-sm mb-0" x-show="!validTimerDelay(sat)" role="alert">
+                            Enter a whole number from 5 to 600.
+                        </div>
+                        <div class="alert alert-warning mt-sm mb-0" x-show="missingTimerTarget(sat)" role="status">
+                            The selected satellite cannot receive reminders right now. Choose another device or turn reminders off.
+                        </div>
+                    </div>
                     <div class="sat-settings-row">
-                        <button type="button" class="btn btn-sm btn-primary" :disabled="!isDirty(sat) || isSaving(sat)"
+                        <button type="button" class="btn btn-sm btn-primary" :disabled="!isDirty(sat) || isSaving(sat) || !validTimerDelay(sat)"
                                 @click="saveProfile(sat)" x-text="isSaving(sat) ? 'Saving...' : 'Save'">Save</button>
                     </div>
                     <template x-for="w in visibilityWarnings(sat)" :key="w">
@@ -331,6 +420,7 @@
                         <th>Device</th>
                         <th>Preferred player</th>
                         <th>Linked player</th>
+                        <th>Timer reminder</th>
                         <th></th>
                     </tr>
                 </thead>
@@ -340,6 +430,7 @@
                             <td class="text-mono" data-label="Device" x-text="o.device_id"></td>
                             <td data-label="Preferred player" x-text="orphanPlayerLabel(o, 'preferred_player')"></td>
                             <td data-label="Linked player" x-text="orphanPlayerLabel(o, 'linked_player')"></td>
+                            <td data-label="Timer reminder" x-text="orphanTimerLabel(o)"></td>
                             <td data-label="Action">
                                 <button type="button" class="btn btn-sm btn-secondary" :disabled="isOrphanBusy(o)"
                                         @click="removeOrphan(o)" x-text="isOrphanBusy(o) ? 'Removing...' : 'Remove'">Remove</button>
@@ -355,7 +446,7 @@
 <script>
 function satellitesPage() {
     var POLL_MS = 30000;
-    var PROFILE_FIELDS = ['preferred_player', 'linked_player'];
+    var PROFILE_FIELDS = ['preferred_player', 'linked_player', 'timerTarget', 'timerDelay'];
     var UNLINKED_REASONS = {
         source_hidden: 'Source player is hidden or disabled in Home Assistant',
         source_not_registered: 'Source player is not in the entity registry',
@@ -442,6 +533,87 @@ function satellitesPage() {
             }
         },
 
+        // The keyed satellite card owns its snapshot independently of the overview polling cycle.
+        timerPanel() {
+            var request = 0;
+            return {
+                checking: false,
+                timerError: '',
+                snapshot: null,
+                checkedAt: '',
+                controls: [],
+
+                hideTimers() {
+                    request++;
+                    this.checking = false;
+                    this.timerError = '';
+                    this.snapshot = null;
+                    this.controls = [];
+                    this.checkedAt = '';
+                },
+
+                destroy() {
+                    request++;
+                },
+
+                async checkTimers(deviceId) {
+                    if (!deviceId || this.checking) return;
+                    this.hideTimers();
+                    var token = request;
+                    this.checking = true;
+                    try {
+                        var data = await window.dashboardApi.json(
+                            '/api/admin/satellites/timers?device_id=' + encodeURIComponent(deviceId)
+                        );
+                        if (token !== request) return;
+                        if (!data || data.device_id !== deviceId) throw new Error('Invalid timer snapshot');
+                        this.controls = [
+                            this.controlRow('Satellite', data.satellite),
+                            this.controlRow('Timer list', data.timer_list),
+                            this.controlRow('Ringing sensor', data.ringing_sensor),
+                            this.controlRow('Stop ringing button', data.stop_button)
+                        ];
+                        this.checkedAt = new Date().toLocaleTimeString();
+                        this.snapshot = data;
+                    } catch (e) {
+                        if (token !== request || e.code === 'auth_expired') return;
+                        this.timerError = e.status === 404
+                            ? 'Check that one Assist satellite on this device is visible to timer-agent.'
+                            : 'Could not check timers. Check the Home Assistant connection and try again.';
+                    } finally {
+                        if (token === request) this.checking = false;
+                    }
+                },
+
+                controlRow(label, entity) {
+                    var status = entity.status;
+                    var labels = {
+                        ready: 'Ready', missing: 'Missing', ambiguous: 'Multiple matches', not_visible: 'Not visible',
+                        unavailable: 'Unavailable', error: 'Check failed', read_only: 'Read only'
+                    };
+                    return {
+                        label: label, id: entity.entity_id || '', hidden: status === 'not_visible',
+                        status: labels[status] || 'Unknown',
+                        cls: status === 'ready' ? 'badge-green' : status === 'error' ? 'badge-red' : 'badge-yellow'
+                    };
+                },
+
+                timerSummary() {
+                    var timers = this.snapshot.timers;
+                    if (!Array.isArray(timers)) return 'Could not read the timer list.';
+                    if (!timers.length) return 'No active or paused timers.';
+                    var paused = timers.filter(t => t.status === 'paused').length;
+                    return (timers.length - paused) + ' active · ' + paused + ' paused';
+                },
+
+                timerClock(seconds) {
+                    var hours = Math.floor(seconds / 3600);
+                    var minutes = Math.floor(seconds / 60) % 60;
+                    return (hours ? hours + ':' : '') + String(minutes).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+                }
+            };
+        },
+
         // Only explicit button clicks request Assist diagnostics. The overview keeps its own polling cycle.
         async loadPipelines() {
             if (this.loadingPipelines) return;
@@ -504,9 +676,32 @@ function satellitesPage() {
             return timestamp && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
         },
 
-        // Saved value of one profile field; a missing key (older backend) counts as no player.
+        timerTargets(sat) {
+            return this.satellites.filter(target => {
+                var entities = target.assist_satellites || [];
+                return target.device_id !== sat.device_id && entities.length === 1
+                    && entities[0].available === true && entities[0].supports_announce === true
+                    && this.vis(entities[0].visible_to, 'timer-agent') === true;
+            });
+        },
+
+        missingTimerTarget(sat) {
+            var id = this.draftValue(sat, 'timerTarget');
+            return !!id && !this.timerTargets(sat).some(target => target.device_id === id);
+        },
+
+        validTimerDelay(sat) {
+            if (!this.draftValue(sat, 'timerTarget')) return true;
+            var delay = Number(this.draftValue(sat, 'timerDelay'));
+            return Number.isInteger(delay) && delay >= 5 && delay <= 600;
+        },
+
+        // Store draft fields as input strings. Only the PUT payload nests the timer settings.
         savedValue(sat, field) {
             var profile = sat && sat.profile;
+            var timer = profile && profile.timer_escalation;
+            if (field === 'timerTarget') return timer ? timer.target_device_id : '';
+            if (field === 'timerDelay') return String(timer ? timer.delay_seconds : 30);
             return profile && typeof profile[field] === 'string' ? profile[field] : '';
         },
 
@@ -519,7 +714,10 @@ function satellitesPage() {
 
         isDirty(sat) {
             var self = this;
-            return PROFILE_FIELDS.some(function (f) { return self.draftValue(sat, f) !== self.savedValue(sat, f); });
+            return PROFILE_FIELDS.some(function (f) {
+                if (f === 'timerDelay' && !self.draftValue(sat, 'timerTarget')) return false;
+                return self.draftValue(sat, f) !== self.savedValue(sat, f);
+            });
         },
 
         isSaving(sat) {
@@ -593,8 +791,8 @@ function satellitesPage() {
             return this.feedback[sat.device_id] || null;
         },
 
-        // The endpoint replaces the whole profile, so both fields are always sent.
-        async putProfile(deviceId, preferredPlayer, linkedPlayer) {
+        // The endpoint replaces the whole profile, including any timer reminder.
+        async putProfile(deviceId, preferredPlayer, linkedPlayer, escalation = null) {
             return await window.dashboardApi.json(
                 '/api/admin/satellites/' + encodeURIComponent(deviceId) + '/profile',
                 {
@@ -602,7 +800,8 @@ function satellitesPage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         preferred_player: preferredPlayer || null,
-                        linked_player: linkedPlayer || null
+                        linked_player: linkedPlayer || null,
+                        timer_escalation: escalation
                     })
                 }
             );
@@ -610,16 +809,21 @@ function satellitesPage() {
 
         async saveProfile(sat) {
             var id = sat.device_id;
-            if (this.isSaving(sat) || !this.isDirty(sat)) return;
+            if (this.isSaving(sat) || !this.isDirty(sat) || !this.validTimerDelay(sat)) return;
+            var target = this.draftValue(sat, 'timerTarget');
+            var escalation = target ? {
+                target_device_id: target,
+                delay_seconds: Number(this.draftValue(sat, 'timerDelay'))
+            } : null;
             var preferred = this.draftValue(sat, 'preferred_player');
             var linked = this.draftValue(sat, 'linked_player');
             this.savingIds[id] = true;
             delete this.feedback[id];
             try {
-                var data = await this.putProfile(id, preferred, linked);
+                var data = await this.putProfile(id, preferred, linked, escalation);
                 var profile = data && data.profile
                     ? data.profile
-                    : { preferred_player: preferred || null, linked_player: linked || null };
+                    : { preferred_player: preferred || null, linked_player: linked || null, timer_escalation: escalation };
                 // A poll may have replaced the satellite objects while the request ran.
                 this.satellites.forEach(function (s) {
                     if (s.device_id === id) s.profile = profile;
@@ -632,6 +836,11 @@ function satellitesPage() {
             } finally {
                 this.savingIds[id] = false;
             }
+        },
+
+        orphanTimerLabel(o) {
+            var timer = o.profile && o.profile.timer_escalation;
+            return timer ? this.runDevice(timer.target_device_id) + ' (' + timer.delay_seconds + ' s)' : 'Off';
         },
 
         orphanPlayerLabel(o, field) {

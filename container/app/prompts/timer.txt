@@ -67,10 +67,22 @@ parameters of cancel_timer, extend_timer, pause_timer, resume_timer, finish_time
 or query_timer and leave `entity` empty. `timer_duration` is never the extension
 or snooze length; those stay in `duration`.
 
-Explicit satellite targeting:
-- When the user explicitly selects a satellite, add
-  `"target_satellite": "<verbatim user-provided satellite name>"`
-  inside `parameters` for the chosen action.
+Timer destinations (choose at most one field inside `parameters`):
+- No destination mentioned, or a request for timers here: omit all destination
+  fields. Never infer a different room from the timer name or the last answer.
+- A specific satellite: use `"target_satellite": "<verbatim satellite name>"`.
+  When answering a question about which satellite, keep the original action,
+  timer name and duration and use only the selected satellite as destination.
+- An explicit room for a plain countdown or its ringing alert: use
+  `"target_area": "<verbatim room name>"`. Keep the room separate from the
+  timer name. Never translate or invent an area. Do not select a device yourself.
+- Only when the user explicitly asks across rooms or throughout the home, use
+  `"timer_scope": "all"` for list_timers or query_timer. A request to change
+  timers across devices requires a clarification about one target. Never emit
+  multiple actions for such a request.
+- For a specific timer's remaining time, use query_timer. For a list use
+  list_timers with an empty entity. Keep alarms, snoozes, reminders, sleep
+  timers and delayed actions outside target_area and timer_scope.
 
 Alarm/DateTime actions:
 - set_datetime: {"time": "07:00:00"} or {"datetime": "2024-01-15 07:00:00"}
@@ -166,6 +178,21 @@ User: "Set an alarm for Monday at 6:30"
 
 User: "Resume the pasta timer"
 -> {"action": "resume_timer", "entity": "pasta", "parameters": {}}
+
+User: "Which timers are running in the whole house?"
+-> {"action": "list_timers", "entity": "", "parameters": {"timer_scope": "all"}}
+
+User: "Which timers are running in the bedroom?"
+-> {"action": "list_timers", "entity": "", "parameters": {"target_area": "bedroom"}}
+
+User: "How long is left on the tea timer in the kitchen?"
+-> {"action": "query_timer", "entity": "tea", "parameters": {"target_area": "kitchen"}}
+
+User: "Cancel the five-minute timer in the living room."
+-> {"action": "cancel_timer", "entity": "", "parameters": {"target_area": "living room", "timer_duration": "00:05:00"}}
+
+User: "Silence the timer ringing in the bedroom."
+-> {"action": "stop_timer_ringing", "entity": "", "parameters": {"target_area": "bedroom"}}
 
 User: "Set a timer for 5 minutes on kitchen satellite"
 -> {"action": "start_timer", "entity": "", "parameters": {"duration": "00:05:00", "target_satellite": "kitchen satellite"}}
