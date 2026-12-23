@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-23 — Carry the resolved question across room changes
+
+A brief follow-up and its answer can both omit the original subject. For a
+confirmed topic continuation, reuse the classifier's self-contained task for
+the next handoff. This keeps the subject and updated details available within
+the existing single exchange per speaker, without retaining a longer history
+or asking the model to summarize it again.
+
 ## 2026-12-23 — Keep firmware management in Home Assistant
 
 The owner already checks and updates satellite firmware in Home Assistant.

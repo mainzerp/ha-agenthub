@@ -193,9 +193,11 @@ Live pipeline in board format — headings are columns, cards are
   the session, then ask about tomorrow within five minutes. Check the city
   and different conversation IDs in the trace. Repeat as a different speaker.
   MEM-01/02/08 in progress. Test [topic continuity](../docs/architecture.md#cross-device-topics)
-  on two Shows with a weather question and a different day in the second room.
-  Repeat with an unknown speaker and after five minutes. Verify no carryover
-  in either case. Hardware untested. DASH-01/02/03 built, not yet checked by
+  on three Shows. Ask about weather in a named city, change the day in the
+  second room, then ask about rain in the third. Check the city and new day
+  survive even if the second answer omits them. Repeat with another speaker
+  and after five minutes of inactivity. Verify no topic transfer in either
+  case. Hardware untested. DASH-01/02/03 built, not yet checked by
   the owner: open `/dashboard/satellites` and confirm each Show appears with
   its room, availability, capabilities, players, agent visibility and recent
   requests. DASH-04/05 started: each card edits the preferred music player

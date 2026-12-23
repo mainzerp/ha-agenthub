@@ -2142,10 +2142,12 @@ class OrchestratorAgent(BaseAgent):
         # Never copy preference management into passive recall or cross-room topics.
         preferences = current_preferences()
         if not (preferences and preferences.manage):
+            # Keep the resolved question across another room change even if the answer omits the subject.
+            topic_question = condensed_task if task.context and task.context.topic_continuation else user_text
             # Only the agent's original answer is portable. Mediation can add personal reminders.
             self._speaker_topics.record(
                 task.context,
-                user_text,
+                topic_question,
                 original_speech,
                 conversation_id=conversation_id,
                 agent_id=routed_to,

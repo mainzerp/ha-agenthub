@@ -557,6 +557,58 @@ class TestOrchestratorSpeakerAttach:
         if same_user:
             orch._cache_manager.store_routing.assert_not_called()
 
+    @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize("same_speaker", [True, False])
+    async def test_third_room_gets_resolved_topic_only_for_same_speaker(
+        self, speaker_service, voice_enabled, monkeypatch, streaming, same_speaker
+    ):
+        orch, dispatcher = _make_orchestrator()
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        orch._store_turn = AsyncMock()
+        classify = AsyncMock(return_value="general-agent (95%): Saturday forecast for Reykjavik?")
+        monkeypatch.setattr("app.llm.client.complete", classify)
+
+        def request(room, question, speaker):
+            session = f"session-{room}"
+            _resolved(speaker_service, session, speaker)
+            return make_ingress_task(question, session, TaskContext(source="ha", device_id=room))
+
+        dispatcher.dispatch.return_value = {"speech": "Sunshine in Reykjavik."}
+        await orch.handle_task(request("kitchen", "Weather in Reykjavik on Saturday?", _IDENTIFIED))
+
+        resolved = "Sunday forecast for Reykjavik?"
+        classify.return_value = f"[TOPIC] general-agent (95%): {resolved}"
+        second = request("hall", "And on Sunday?", _IDENTIFIED)
+        if streaming:
+
+            async def mock_stream(request):
+                yield {"token": "More sun.", "done": True}
+
+            dispatcher.dispatch_stream = mock_stream
+            chunks = [chunk async for chunk in orch.handle_task_stream(second)]
+            assert chunks[-1]["done"]
+        else:
+            dispatcher.dispatch.return_value = {"speech": "More sun."}
+            await orch.handle_task(second)
+        assert orch._store_turn.await_args.args[1] == "And on Sunday?"
+
+        classify.reset_mock()
+        classify.return_value = "general-agent (95%): Will I need an umbrella there?"
+        speaker = _IDENTIFIED if same_speaker else make_result("unknown", duration_s=2.0)
+        await orch.handle_task(request("bedroom", "Will I need an umbrella there?", speaker))
+        messages = _classify_messages(classify)
+        previous = [m["content"] for m in messages if m["role"] == "user"][:-1]
+        if same_speaker:
+            assert len(previous) == 1 and resolved in previous[0]
+        else:
+            assert not previous
+        context = dispatcher.dispatch.call_args.args[0].params["task"].context
+        assert context.device_id == "bedroom"
+        assert not context.conversation_turns and not context.last_entities and not context.pending_question
+
     @pytest.mark.parametrize("marked", [False, True])
     async def test_cross_room_topic_does_not_authorize_an_action(
         self, speaker_service, voice_enabled, monkeypatch, marked

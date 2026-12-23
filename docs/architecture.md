@@ -524,7 +524,10 @@ the public conversation ID.
   match grants permissions.
 - The classifier alone receives the prior exchange. `prompts/speaker_topic.txt`
   asks it to mark a continuation with `[TOPIC]` and produce a self-contained
-  task. A marked result must be a single general or climate request. For the
+  task. After a successful continuation, that task replaces the question in
+  the next topic hint so a second room change retains the subject even when
+  the answer omits it. Local history keeps the user's original wording.
+  A marked result must be a single general or climate request. For the
   latter the executor permits only weather reads. The destination keeps its
   own conversation, entity hints and approvals. Marked turns skip shared cache
   writes. Existing action and routing hits still take precedence.
