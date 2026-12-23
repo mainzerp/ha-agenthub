@@ -61,34 +61,7 @@ BANDIT_SKIPS = "B101,B104,B105,B311,B608"
 REQUIREMENTS = "container/requirements.txt"
 TORCH_REQUIREMENTS = "container/requirements-torch.txt"
 LOCK_FILE = "container/requirements.lock"
-# Advisories pip-audit may ignore, each with its reason. Keep in sync with
-# .pre-commit-config.yaml, scripts/local-ci.ps1 and .trivyignore (the Trivy
-# gate); drop an entry once the fix is installable.
 TRIVY_IGNORE_FILE = Path(__file__).resolve().parent.parent / ".trivyignore"
-PIP_AUDIT_IGNORED = {
-    # filelock 3.32.7: fixed only in 4.2.1, but every litellm release requires
-    # filelock<4.0. Not exposed: the two below affect only ReadWriteLock /
-    # AsyncReadWriteLock, which no installed dependency uses.
-    "CVE-2026-112940": "filelock ReadWriteLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112913": "filelock ReadWriteLock only; blocked by litellm filelock<4.0",
-    # Affects soft locks on Windows only; the image runs on Linux.
-    "CVE-2026-112907": "filelock soft locks on Windows only; blocked by litellm filelock<4.0",
-    # Ten more filelock 3.32.7 advisories (2026-10-28, medium/low, same fix in 4.2.1). No installed
-    # dependency uses ReadWriteLock, SoftReadWriteLock or StrictSoftFileLock (huggingface-hub uses
-    # FileLock and a SoftFileLock fallback). The rest need a second local user with write access to
-    # the lock directory; the container runs a single user. The Trivy gate only fails HIGH/CRITICAL,
-    # so these are not in .trivyignore.
-    "CVE-2026-112936": "filelock ReadWriteLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112915": "filelock ReadWriteLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112938": "filelock StrictSoftFileLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112911": "filelock StrictSoftFileLock / SoftReadWriteLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112908": "filelock StrictSoftFileLock only; blocked by litellm filelock<4.0",
-    "CVE-2026-112939": "filelock SoftFileLock, needs a second local user; blocked by litellm filelock<4.0",
-    "CVE-2026-112935": "filelock SoftFileLock, needs a second local user; blocked by litellm filelock<4.0",
-    "CVE-2026-112912": "filelock SoftFileLock, needs a second local user; blocked by litellm filelock<4.0",
-    "CVE-2026-112909": "filelock UnixFileLock, needs a second local user; blocked by litellm filelock<4.0",
-    "CVE-2026-112910": "filelock WindowsFileLock only; blocked by litellm filelock<4.0",
-}
 LOCK_PYTHON_VERSION = "3.12"  # keep in sync with the Dockerfile base image
 # Image platforms (Debian bookworm, glibc 2.36). The lock is resolved for the
 # first one; every platform must resolve to the identical lock. Hashes cover
@@ -457,7 +430,6 @@ def step_security() -> None:
         (LOCK_FILE, ["--require-hashes"], "pip-audit-report.json"),
         (TORCH_REQUIREMENTS, ["--no-deps"], "pip-audit-torch-report.json"),
     )
-    ignore_args = [arg for vuln in PIP_AUDIT_IGNORED for arg in ("--ignore-vuln", vuln)]
     for requirements, mode, report in audits:
         try:
             run(
@@ -466,7 +438,6 @@ def step_security() -> None:
                     "-r",
                     requirements,
                     *mode,
-                    *ignore_args,
                     "--disable-pip",
                     "--format=json",
                     f"--output={report}",
