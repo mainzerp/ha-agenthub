@@ -5,7 +5,7 @@ fastapi==0.162.4
 uvicorn[standard]==0.54.0
 
 # LLM integration
-litellm>=1.105.1,<2.0.0
+litellm>=1.112.0,<2.0.0
 
 # Embeddings (local)
 sentence-transformers==6.2.0
@@ -18,7 +18,7 @@ sqlite-vec==0.1.9
 sherpa-onnx==1.13.8
 
 # Entity matching
-rapidfuzz==3.14.6
+rapidfuzz==3.14.7
 pyphonetics==0.5.3
 
 # HTTP clients (async)
@@ -65,4 +65,4 @@ setuptools>=84.2.1
 # beautifulsoup4 (via wikipedia) dependency (CVE-2026-126190 fixed in 4.0.0)
 soupsieve>=4.0.0
 # fastapi / mcp dependency (CVE-2026-126360 fixed in 1.45.2)
-opentelemetry-api>=1.45.2
+opentelemetry-api>=1.45.3
