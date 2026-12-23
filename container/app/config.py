@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Infrastructure settings loaded from environment variables.
 
-    Only settings required to start the container process use env vars.
+    Startup settings and deployment trust boundaries use env vars.
     All other settings (HA connection, LLM keys, agent config, etc.) are
     stored in SQLite and configured via the setup wizard or admin UI.
     """
@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # `172.16.0.0/12`). Only these peers may supply X-Forwarded-For; otherwise the
     # direct client IP is used for rate limiting.
     trusted_proxies: str = ""
+    # Only dedicated dashboard logins may be bound to personal HA memory.
+    dashboard_memory_users: dict[str, str] = {}
     # Source list for the ``Content-Security-Policy: frame-ancestors`` header
     # sent on every HTTP response. Add the Home Assistant origin (for example
     # ``'self' http://homeassistant.local:8123``) to embed the dashboard in an

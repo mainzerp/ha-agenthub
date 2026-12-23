@@ -25,7 +25,13 @@ from pathlib import Path
 import aiosqlite
 
 from app.db.schema import _column_exists
-from app.db.schema._tables import SATELLITE_PROFILES_DDL, USER_PREFERENCES_DDL, VOICE_TURNS_DDL, VOICE_TURNS_INDEXES
+from app.db.schema._tables import (
+    SATELLITE_PROFILES_DDL,
+    USER_FACTS_DDL,
+    USER_PREFERENCES_DDL,
+    VOICE_TURNS_DDL,
+    VOICE_TURNS_INDEXES,
+)
 from app.defaults import (
     AI_TASK_HELPER_AGENT_CONFIGS,
     CACHE_DEFAULTS,
@@ -1300,6 +1306,36 @@ async def _migrate_to_62(db: aiosqlite.Connection) -> None:
     await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (62)")
 
 
+async def _migrate_to_63(db: aiosqlite.Connection) -> None:
+    await db.execute(USER_FACTS_DDL)
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (63)")
+
+
+async def _migrate_to_64(db: aiosqlite.Connection) -> None:
+    # Editor IDs must remain stale even after the highest ID is deleted. Keep the sequence intact on retry.
+    async with db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_preferences'") as cursor:
+        row = await cursor.fetchone()
+    if row is None:
+        await db.execute(USER_PREFERENCES_DDL)
+    elif "AUTOINCREMENT" not in row[0].upper():
+        # SQLite does not implicitly begin a transaction for ALTER TABLE.
+        await db.execute("SAVEPOINT preferences_v64")
+        try:
+            await db.execute("ALTER TABLE user_preferences RENAME TO user_preferences_v63")
+            await db.execute(USER_PREFERENCES_DDL)
+            await db.execute(
+                "INSERT INTO user_preferences (id, owner, kind, room, value) "
+                "SELECT id, owner, kind, room, value FROM user_preferences_v63"
+            )
+            await db.execute("DROP TABLE user_preferences_v63")
+        except BaseException:
+            await db.execute("ROLLBACK TO preferences_v64")
+            raise
+        finally:
+            await db.execute("RELEASE preferences_v64")
+    await db.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (64)")
+
+
 # Ordered registry of (version, migration_callable). Each migration records
 # its own version marker. Applied in ascending order for versions greater
 # than the current schema version.
@@ -1365,6 +1401,8 @@ MIGRATIONS: list[tuple[int, Callable[[aiosqlite.Connection], Awaitable[None]]]] 
     (60, _migrate_to_60),
     (61, _migrate_to_61),
     (62, _migrate_to_62),
+    (63, _migrate_to_63),
+    (64, _migrate_to_64),
 ]
 
 

@@ -429,6 +429,42 @@ Risk of linking a profile: a voice match is not proof of identity. A misidentifi
 
 Privacy: voice embeddings and voice recordings are biometric data. Embeddings are stored only in the local AgentHub database; deleting a profile or resetting its samples removes the profile's samples. Audio is kept only while **Record voice turns** is on (opt-in): the recordings stay in the container's data directory, are never sent anywhere, and are deleted after the retention period, with **Delete** or **Delete all recordings**. Deleting a profile also deletes the recorded turns identified as or assigned to that person when **Also delete the recorded turns** stays checked in the confirmation (the default); unchecked, they stay until they expire. Recorded turns of that person that were never identified or assigned (for example `unknown` turns) are not linked to the profile and are not deleted with it. Recordings are part of the data directory, so a file-level backup of it includes them. Get the consent of every household member before enrolling them or recording their voice.
 
+### Compare speaker identification across devices
+
+Open **Satellites → Speaker identification → Compare devices** to see the last seven days of retained results. Use **Refresh comparison** after trying the same sentences on each device. The report uses existing traces. You can leave **Record voice turns** off.
+
+- **Match rate** is the share of identified results among identified and unknown results. Compare the counts as well. A match can name the wrong person or arrive too late for personalization. Check the actual names in **Voice Profiles → Recent Results** as you test.
+- **No decisions** means only short turns, timeouts or other outcomes such as unavailable profiles were recorded. **No results** means there are no usable speaker traces for that device. Enrollment and some cached replies produce no speaker result.
+- If one microphone has many unknown results for the same person, add samples from that device to the existing profile. For many short turns, try longer sentences first. Repeat with another person and a guest to check for mistaken matches.
+
+### Memory in the dashboard
+
+Open **Domain Data > Memory** to review household facts. **Edit** changes a value while keeping the topic or preference and room. **Delete** asks for confirmation. Changes to household facts apply to everyone. If someone changes an entry while you are editing, cancel and refresh before retrying.
+
+Personal facts and playback or lighting preferences load only when selected. To enable them, add a binding under the container service's `environment` in Compose and recreate the container. Replace `alex` with the exact dedicated dashboard login and the example ID with that person's Home Assistant user ID.
+
+```yaml
+environment:
+  DASHBOARD_MEMORY_USERS: '{"alex":"0123456789abcdef0123456789abcdef"}'
+```
+
+Anyone using that dashboard login can read and change the linked personal entries. Leave shared logins unlinked. Removing a binding disables access after redeployment and keeps the stored entries. This page does not manage conversation history, calendars or reminders.
+
+### Personal and household facts
+
+Ask AgentHub to remember information that stays useful across conversations. Entries are personal by default. Explicitly say when you want to share a fact with the household.
+
+- “Remember that my spare glasses are in my desk.” Then ask “Where are my spare glasses?”
+- “Remember for the whole household that the spare batteries are in the kitchen drawer.” Another linked person can ask “Where are the spare batteries?”
+- “Update the household entry for spare batteries. They are in the garage now.”
+- “Which topics have we saved for the household?” or “Forget the household entry for spare batteries.”
+
+Use a separate request for each fact. For dated visits, specify the calendar you want. For example, “Remember in the Family calendar that we have visitors next Saturday.” Shopping items, reminders and [lighting or music preferences](#personal-lighting-and-playback-defaults) go to their respective tools. They do not need a second entry here.
+
+Access requires a recognized voice linked to a compatible Home Assistant account or a mapped Open WebUI account. Every eligible user on this installation can read, change and delete shared facts. Guests and unmapped dashboard chat sessions have no access. Each person has space for 32 personal facts and the household has 32 shared entries. New writes beyond that limit replace the oldest entry in that scope.
+
+Keep secrets out of voice memory. A voice can be misidentified, replies can be overheard and normal request traces can contain the wording. Forgetting a fact removes the saved entry only.
+
 ### Personal lighting and playback defaults
 
 Link your voice profile to your Home Assistant user and enable speaker identification on each Assist pipeline. Open WebUI can use the same preferences with a mapped user. Dashboard chat has no personal account mapping. An unknown speaker, a late match or a conflicting account gets the ordinary device defaults.

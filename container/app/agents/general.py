@@ -17,6 +17,7 @@ from app.agents.base import (
     wrap_untrusted_data,
 )
 from app.agents.decorator import agent
+from app.agents.fact_tool import FactTool
 from app.agents.preference_tool import PreferenceTool
 from app.agents.preferences import PreferenceTurn, current_preferences
 from app.agents.prompt_builder import PromptBuilder
@@ -229,13 +230,24 @@ class GeneralAgent(BaseAgent):
         """Use only this person's direct request, with no history, recall, or external tools."""
         language = task.context.language if task.context else None
         locale = "de" if (language or "").lower().startswith("de") else "en"
-        feedback = json.loads(await self._load_prompt_async(f"preference_speech_{locale}"))
+        intent = turn.fact_intent
+        kind = "fact" if intent else "preference"
+        feedback = json.loads(await self._load_prompt_async(f"{kind}_speech_{locale}"))
         if not turn.owner:
             return TaskResult(speech=feedback["unknown"])
-        prompt = PromptBuilder.build(await self._load_prompt_async("general_preferences"), language=language)
-        if turn.area_name:
-            prompt += "\nCurrent room:\n" + wrap_untrusted_data(sanitize_untrusted_text(turn.area_name, 64))
-        tool = PreferenceTool(turn)
+        prompt = PromptBuilder.build(await self._load_prompt_async(f"general_{kind}s"), language=language)
+        tool: FactTool | PreferenceTool
+        if intent:
+            tool = FactTool(turn.owner, intent)
+            try:
+                prompt += "\n" + await tool.context()
+            except Exception:
+                logger.warning("Stored fact topics unavailable")
+                return TaskResult(speech=feedback["unavailable"])
+        else:
+            tool = PreferenceTool(turn)
+            if turn.area_name:
+                prompt += "\nCurrent room:\n" + wrap_untrusted_data(sanitize_untrusted_text(turn.area_name, 64))
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": self._wrap_user_input(sanitize_untrusted_text(turn.request, max_chars=0))},
@@ -256,7 +268,9 @@ class GeneralAgent(BaseAgent):
                 raise
             response = ""
         # Never pass through a model's unverified success message.
-        if not tool.confirmed or not response or not response.strip():
+        if intent and tool.outcome in {"saved", "removed"}:
+            response = feedback[f"{intent.scope}_{tool.outcome}"]
+        elif not tool.confirmed or not response or not response.strip():
             response = feedback[tool.outcome]
         return TaskResult(speech=response)
 

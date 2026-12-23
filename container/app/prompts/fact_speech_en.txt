@@ -1,0 +1,12 @@
+{
+  "unknown": "I cannot identify you reliably enough to access saved facts.",
+  "clarify": "Which single fact do you mean? Please say whether it is personal or shared with the household.",
+  "unavailable": "I cannot access saved facts right now.",
+  "not_found": "I couldn't find a matching fact.",
+  "personal_saved": "I saved that for you personally.",
+  "household_saved": "I saved that for the household.",
+  "personal_removed": "I removed your personal entry.",
+  "household_removed": "I removed the shared entry.",
+  "read": "I couldn't read out the entry. Please ask again.",
+  "listed": "I couldn't summarize the topics. Please ask again."
+}

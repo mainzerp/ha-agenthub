@@ -279,11 +279,14 @@ their replies are joined in classification order into one message body:
   and markdown escapes such as `\[\[NO\_CONTENT\]\]` tolerated, the
   underscore required), ends the turn with a fallback speech;
   `send-agent` is not dispatched.
-- **Target resolution:** `send-agent` matches the target text against
-  the `send_device_mappings` `display_name` only (no aliases; dashboard
-  "Send Devices" page): exact `find_by_name` on the full target text,
-  then on the name extracted by the verb regex, then `find_in_text` --
-  a word-boundary scan of the target text for every configured name.
+- **Target resolution.** `send-agent` checks the full target with
+  `find_by_name` against the configured `send_device_mappings` display names.
+  Only an exact mapping without satellite candidates goes directly to delivery.
+  Otherwise `find_in_text` can supply a mapping candidate when the exact match
+  is missing. The audience LLM chooses between available satellites and the
+  mapping. Delivery to a mapping requires the validated `mapping` scope with
+  empty include and exclude lists. Invalid selections stop delivery.
+  `find_in_text` scans the target text for configured names at word boundaries.
   The scan normalizes Unicode-aware on both sides (casefold, accents
   stripped, apostrophes dropped, other punctuation as separators), so
   non-Latin names match only themselves. A shorter name contained in
@@ -899,6 +902,11 @@ Optional; off by default (`voice.speaker_id.enabled`). Flow:
    entry. A turn with an attached speaker writes an action-cache row only
    when its text names every executed entity, otherwise only the routing
    row (see [Two-Tier Cache](#two-tier-cache), **Not stored**).
+   The [speaker comparison](user-guide.md#compare-speaker-identification-across-devices)
+   counts the latest valid orchestrator `speaker_id` outcome per HA trace,
+   joined to its device by `trace_id` only. It never uses the recording
+   timestamp fallback. A match counts even if it missed the early identity
+   deadline. The comparison runs only on admin request.
 5. **Enrollment turns.** When the conversation turn's entry is marked as
    an enrollment turn (`is_enrollment_turn`), the orchestrator prelude
    exits first (`_exit_type="enrollment"`, `app/agents/enrollment_turn.py`),
@@ -1313,6 +1321,18 @@ Routing entries are invalidated when the served agent turn fails. Action rows ar
 - device registry: name or area change -- rows of that device's entities only (resolved via `device_entities`; on lookup failure, a broad match on the old device name/area).
 
 An entity whose index name changes outside those events loses its rows with reason `entity_name_changed` (see [Entity names](#entity-names)). Icon, label, create and reorder events, and other area or device edits, keep the rows. Visibility is rechecked on every action-cache replay and a rejected row is deleted; while the entity index has not loaded its first HA snapshot, a row failing the recheck is kept but never replayed (`hit_type` `visibility_deferred_index_not_ready`, counted in `deletions_deferred_index_not_ready`). Every action-row deletion logs at INFO with its reason (lookup path: `invalid_command`, `context_dependent`, `legacy_schema`, `origin_mismatch`, `agent_unavailable`, `visibility_rejected`, `sensitive`; otherwise `registry_event`, `entity_name_changed`, `validator`, `manual_delete`, `flush`, `startup_*`), key, query and entity ids; more than 3 rows in one operation also log one WARNING summary. Single-row invalidation is per key: it aborts only an in-flight store of that row. The cache validator works on a snapshot and writes back with compare-and-swap on `created_at`, so it never resurrects a deleted row or reverts a re-stored one; hit-count flushes merge only `hit_count`/`last_accessed`.
+
+## Explicit facts
+
+- The live classifier routes events to `calendar-agent`, shopping and tasks to `lists-agent`, reminders to `timer-agent` and lighting or playback defaults to the existing preference tool. The calendar prompt preserves a shared target and asks about an unclear shared calendar. Unspecified calendar requests retain default selection.
+- `FACT_MARKERS` in `agents/preferences.py` admits one standalone General Agent operation. The classifier selects personal or household scope and read, save or forget. Only an unqualified read can consider both scopes. The local `stored_fact` tool enforces this selection independently of model arguments and shares the [personal defaults](#personal-defaults) identity, history and cache guards.
+- `agents/fact_tool.py` presents bounded, untrusted topic labels with temporary references. Only a selected read releases a value to the model. A write accepts one fact, and an edit or deletion by reference checks the original row ID and scope. No external tools are present. Management is independent of semantic session memory. Normal trace retention still applies.
+- Schema 63 stores `user_facts` with one normalized topic per scope. The household is shared by all eligible users of this installation. Each personal scope and the household independently keep the 32 most recently written entries. Replacement assigns a fresh ID.
+
+## Dashboard memory access
+
+- `api/routes/admin/_memory.py` derives the household actor from the signed admin login and the personal owner from its [deployment binding](configuration.md#environment-variables). The browser selects only the section and row. Editing bypasses the agent pipeline and uses the same plain-text validation as voice writes.
+- Both repositories match the original ID and scope in the write statement. Schema 64 preserves existing preference IDs and adds `AUTOINCREMENT` to prevent reuse after deletion. A stale browser cannot overwrite or remove a later replacement.
 
 ## Personal defaults
 

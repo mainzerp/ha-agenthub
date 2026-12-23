@@ -5,7 +5,7 @@
 
 HA-AgentHub uses three configuration tiers:
 
-1. **Environment Variables** -- Infrastructure-only settings required to start the container process. Set in `docker-compose.yml` or a `.env` file.
+1. **Environment Variables** -- Infrastructure settings and deployment trust boundaries read at startup. Set in `docker-compose.yml` or a `.env` file.
 2. **Setup Wizard** -- One-time configuration for secrets and connections (admin password, HA URL/token, API key, LLM keys). Stored encrypted in SQLite.
 3. **Admin Dashboard** -- All runtime settings managed through the web UI at `/dashboard/`. Stored in SQLite. Most apply without a restart; the groups read only at startup are listed under [Reload Behavior](#reload-behavior).
 
@@ -29,6 +29,7 @@ These are the only settings that use environment variables. All other configurat
 | `COOKIE_SECURE` | `true` | Set to `true` when serving the dashboard behind HTTPS so the admin session and CSRF cookies are restricted to TLS. Setting it on plain HTTP silently breaks login (browser drops the cookie). Local development should override it to `false`. (Production compose defaults this to `true`; the in-app fallback is also `true` in `app/config.py`.) |
 | `CORS_ORIGINS` | `""` | Comma-separated list of allowed CORS origins. Origins listed here (not `*`) are also exempt from the cross-site request guard for cookie-authenticated requests (see [API Reference](api-reference.md#cross-site-request-protection)). |
 | `FRAME_ANCESTORS` | `'self'` | Source list for the `Content-Security-Policy: frame-ancestors` header sent on every HTTP response. Add the Home Assistant origin to embed the dashboard in an HA iframe panel, for example `'self' http://homeassistant.local:8123`. Values containing `;` or `,` are rejected and fall back to `'self'`. |
+| `DASHBOARD_MEMORY_USERS` | `{}` | JSON object mapping exact dedicated dashboard login names to Home Assistant user IDs. Unmapped logins can manage household facts only. See [Memory in the dashboard](user-guide.md#memory-in-the-dashboard). |
 | `ENABLE_API_DOCS` | `false` | Serve FastAPI's interactive API docs and schema at `/docs`, `/redoc`, and `/openapi.json`. Disabled by default so the API schema is not publicly exposed. |
 | `TRUSTED_PROXIES` | `""` | Comma-separated list of trusted reverse-proxy IPs or CIDR networks (for example `172.18.0.0/16`) for correct client-IP extraction from `X-Forwarded-For`. Invalid entries are logged and ignored. |
 

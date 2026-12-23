@@ -402,6 +402,46 @@ class TraceSummaryRepository:
             )
 
     @staticmethod
+    async def speaker_results_by_device(device_ids: list[str], days: int = 7) -> dict[str, dict[str, int]]:
+        """Count the last valid speaker result per HA trace, including only devices with results.
+
+        Only a shared trace ID establishes the origin. Enrollment, missing data and
+        malformed metadata provide no evidence of an identification attempt.
+        """
+        wanted = sorted({d for d in device_ids if isinstance(d, str) and d})
+        results: dict[str, dict[str, int]] = {}
+        window = f"-{int(days)} days"
+        async with get_db_read() as db:
+            for start in range(0, len(wanted), _ACTIVITY_DEVICE_CHUNK):
+                chunk = wanted[start : start + _ACTIVITY_DEVICE_CHUNK]
+                marks = ",".join("?" * len(chunk))
+                cursor = await db.execute(
+                    f"""
+                    WITH outcomes AS (
+                        SELECT t.device_id, t.trace_id, s.id,
+                               CASE WHEN json_valid(s.metadata) THEN json_extract(s.metadata, '$.status') END AS result
+                        FROM trace_summary t JOIN trace_spans s ON s.trace_id = t.trace_id
+                        WHERE t.source = 'ha' AND t.created_at >= datetime('now', ?)
+                          AND t.device_id IN ({marks}) AND t.trace_id != ''
+                          AND s.span_name = 'speaker_id' AND s.agent_id = 'orchestrator'
+                    ), ranked AS (
+                        SELECT device_id, result, ROW_NUMBER() OVER (PARTITION BY trace_id ORDER BY id DESC) AS recency
+                        FROM outcomes
+                        WHERE result IN ('identified', 'unknown', 'too_short', 'timeout', 'no_profiles',
+                                         'disabled', 'unavailable', 'unsupported_audio', 'error', 'discarded')
+                    )
+                    SELECT device_id, result, COUNT(*) FROM ranked WHERE recency = 1 GROUP BY device_id, result
+                    """,
+                    (window, *chunk),
+                )
+                for device_id, status, count in await cursor.fetchall():
+                    counts = results.setdefault(
+                        device_id, dict.fromkeys(("identified", "unknown", "too_short", "timeout", "other"), 0)
+                    )
+                    counts[status if status in counts else "other"] += count
+        return results
+
+    @staticmethod
     async def activity_by_device(device_ids: list[str], days: int = 7) -> dict[str, dict[str, Any]]:
         """Return recent turn activity per originating device.
 

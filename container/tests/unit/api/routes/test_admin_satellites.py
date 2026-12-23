@@ -161,6 +161,45 @@ def _client(request) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
 
 
+async def test_speaker_results_only_for_visible_satellites_on_demand(activity):
+    rows = [
+        *_registry_rows(),
+        _row("assist_satellite.second", "two", "esphome", "dev1"),
+        _row("assist_satellite.bedroom", "three", "esphome", "dev2"),
+        _row("assist_satellite.hidden", "four", "esphome", "dev3", hidden_by="user"),
+    ]
+    request, ha, _ = _request(rows=rows)
+    counts = {"identified": 3, "unknown": 1, "too_short": 2, "timeout": 0, "other": 1}
+    activity.speaker_results_by_device = AsyncMock(return_value={"dev1": counts, "dev3": counts})
+    async with _client(request) as client:
+        assert (await client.get("/api/admin/satellites")).status_code == 200
+        activity.speaker_results_by_device.assert_not_awaited()
+        ha.get_states.reset_mock()
+        response = await client.get("/api/admin/satellites/speaker-results")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "window_days": 7,
+        "devices": [{"device_id": "dev1", "counts": counts}, {"device_id": "dev2", "counts": None}],
+    }
+    activity.speaker_results_by_device.assert_awaited_once_with(["dev1", "dev2"], days=7)
+    ha.get_states.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["registry", "database"])
+async def test_speaker_results_failure_is_not_an_empty_report(activity, failure):
+    request, ha, _ = _request()
+    activity.speaker_results_by_device = AsyncMock(side_effect=RuntimeError("private database details"))
+    if failure == "registry":
+        ha.get_entity_registry.side_effect = RuntimeError("private registry details")
+    async with _client(request) as client:
+        response = await client.get("/api/admin/satellites/speaker-results")
+    assert response.status_code == 503
+    assert "private" not in response.text
+    if failure == "registry":
+        activity.speaker_results_by_device.assert_not_awaited()
+
+
 async def test_no_ha_client_returns_empty_overview():
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     assert await _satellites.get_satellites_overview(request) == {

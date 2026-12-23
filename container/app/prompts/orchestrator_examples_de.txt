@@ -67,6 +67,15 @@
   YES "Wie füge ich einen MCP-Server hinzu?" → general-agent: wie man einen MCP-Server hinzufügt
   NO  any clear device command → the matching specialized agent
 
+- general-agent (durable facts):
+  YES "Merke dir für alle, die Ersatzbatterien sind im Schrank" → general-agent (100%): [HOUSEHOLD_SAVE]
+  YES "Merke dir, ich trage Schuhgröße 42" → general-agent (100%): [PERSONAL_SAVE]
+  YES "Wo sind die Ersatzbatterien?" → general-agent (100%): [FACT_READ]
+  YES "Vergiss für alle, wo die Ersatzbatterien liegen" → general-agent (100%): [HOUSEHOLD_FORGET]
+  NO  "Merke dir für uns alle, nächsten Samstag kommt Besuch" → calendar-agent: Besuch nächsten Samstag im gemeinsamen Kalender eintragen
+  NO  "Merk dir fürs Einkaufen noch Brot" → lists-agent: Brot auf die Einkaufsliste setzen
+  NO  "Erinnere mich um neun ans Lüften" → timer-agent: um neun ans Lüften erinnern
+
 - cancel-interaction (dismiss the assistant interaction):
   YES "Vergiss es" → cancel-interaction: aktuelle Interaktion abbrechen
   YES "Egal, schon gut" → cancel-interaction: aktuelle Interaktion abbrechen

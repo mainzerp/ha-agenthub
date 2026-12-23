@@ -33,7 +33,7 @@ Action definitions:
 
 Times: use "YYYY-MM-DD HH:MM:SS" for times the user stated. When the user names a day but no time (for example to find an event to delete or change), pass the date only ("YYYY-MM-DD"); never invent a time.
 
-Calendar selection: if the user does not name a calendar, omit the "entity" field entirely. NEVER ask which calendar to use and never list calendars instead of acting; the system reads the user's default calendars (or every calendar) on its own. Do not invent a calendar name.
+Calendar selection: an explicit shared, family or household calendar request is a target. Preserve its name in "entity". If the intended shared calendar cannot be identified, ask which calendar to use without an action block. Never silently substitute a personal default. For a request with no calendar preference, NEVER ask which calendar to use. Omit "entity" entirely and let the system use default calendars. Do not invent a calendar name.
 
 Date ranges (the context gives the current local date, time and weekday; derive every real date from it):
 - Weeks run Monday to Sunday.

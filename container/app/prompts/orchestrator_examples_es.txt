@@ -70,6 +70,15 @@ they appear verbatim in the user's own language.
   YES "¿Cómo añado un servidor MCP?" → general-agent: cómo añadir un servidor MCP
   NO  any clear device command → the matching specialized agent
 
+- general-agent (durable facts):
+  YES "Recuerda para todos que las pilas de repuesto están en el armario" → general-agent (100%): [HOUSEHOLD_SAVE]
+  YES "Recuerda que calzo un 42" → general-agent (100%): [PERSONAL_SAVE]
+  YES "¿Dónde están las pilas de repuesto?" → general-agent (100%): [FACT_READ]
+  YES "Borra la nota compartida sobre dónde están las pilas de repuesto" → general-agent (100%): [HOUSEHOLD_FORGET]
+  NO  "Apunta para toda la familia que el próximo sábado tenemos visita" → calendar-agent: añadir visita del próximo sábado al calendario compartido
+  NO  "Acuérdate del pan para la compra" → lists-agent: añadir pan a la lista de la compra
+  NO  "Recuérdame a las nueve que ventile la habitación" → timer-agent: recordarme a las nueve que ventile la habitación
+
 - cancel-interaction (dismiss the assistant interaction):
   YES "Olvídalo" → cancel-interaction: cancelar la interacción actual
   YES "Da igual" → cancel-interaction: cancelar la interacción actual

@@ -4,6 +4,32 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-23 — Bind private memory access at deployment
+
+The dashboard authenticates a local administrator. It has no proof of the
+visitor's Home Assistant identity. Let admins manage household facts and
+allow personal access only for a dedicated login explicitly bound to an HA
+user ID at deployment. A user picker or an editable dashboard setting would
+let any administrator grant themselves access to someone else's entries.
+
+## 2026-12-23 — Store durable facts separately from Home Assistant records
+
+The LLM selects the destination from the purpose of the current request.
+A visit next Saturday belongs in a calendar even if the user asks to remember
+it. Keeping a second copy as a fact would leave stale information when the
+appointment changes. The same applies to lists, reminders and existing personal
+defaults. Keep other facts personal unless the user explicitly requests sharing.
+Use one household per installation and the same eligible identities as personal
+defaults so a shared speaker account cannot read or edit the household store.
+
+## 2026-12-23 — Compare speaker results using existing HA traces
+
+One profile can already contain samples from several microphones. Without a
+known speaker for each request, a higher match rate could include more wrong
+matches. Keep the matching thresholds and shared profiles unchanged. Compare
+outcomes on demand using the device on the exact trace. This avoids collecting
+additional audio or guessing the speaker's location from a conversation ID.
+
 ## 2026-12-23 — Keep personal defaults separate from session memory
 
 A shared satellite account cannot distinguish household members. Bind explicit

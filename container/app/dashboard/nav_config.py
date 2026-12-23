@@ -45,6 +45,7 @@ NAV_GROUPS = [
                 "href": "/dashboard/voice-profiles",
                 "icon_id": "mic",
             },
+            {"key": "memory", "label": "Memory", "href": "/dashboard/memory", "icon_id": "database"},
         ],
     },
     {

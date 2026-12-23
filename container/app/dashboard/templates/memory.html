@@ -1,0 +1,152 @@
+{% extends "dashboard_base.html" %}
+{% block page_title %}Memory{% endblock %}
+{% block header_title %}Memory{% endblock %}
+{% block page_content %}
+<div x-data="memoryPage()" x-init="load('household')" @pagehide.window="clear()" @pageshow.window="if ($event.persisted) load('household')">
+    <div class="page-header">
+        <div class="page-header-text">
+            <p class="page-subtitle">Review facts and preferences saved by request. Calendar events, reminders and chat history are managed separately.</p>
+        </div>
+        <div class="page-actions">
+            <button type="button" class="btn btn-sm btn-secondary" @click="load(section)" :disabled="busy || active !== null">Refresh</button>
+        </div>
+    </div>
+    <div class="page-actions gap-sm mb-md" role="group" aria-label="Memory section">
+        <template x-for="tab in tabs" :key="tab.id">
+            <button type="button" class="btn btn-sm" :class="section === tab.id ? 'btn-primary' : 'btn-secondary'"
+                    :aria-pressed="section === tab.id" :disabled="busy || active !== null || (tab.id !== 'household' && !personal)"
+                    @click="load(tab.id)" x-text="tab.title"></button>
+        </template>
+    </div>
+    <p x-cloak x-show="personal === false" class="alert alert-warning mb-md">
+        Personal memory is locked. To enable it, bind a dedicated dashboard login to a Home Assistant user with
+        <code>DASHBOARD_MEMORY_USERS</code> on the server. Keep shared logins unlinked.
+    </p>
+    <p x-cloak x-show="error" class="alert alert-error mb-md" role="alert" x-text="error"></p>
+    <p class="text-muted text-sm" role="status" x-text="busy ? 'Working...' : notice"></p>
+    <section class="card" x-cloak :aria-busy="busy" aria-labelledby="memory-title">
+        <div class="section-header">
+            <h2 class="section-title mt-0 mb-0" id="memory-title" x-text="current.title"></h2>
+            <span class="text-muted text-sm" x-show="loaded" x-text="items.length + ' saved'"></span>
+        </div>
+        <p class="text-muted text-sm mb-md" x-text="current.hint"></p>
+        <p x-show="loaded && !items.length" class="text-muted">No entries saved here yet.</p>
+        <div class="table-container-flush" x-show="items.length">
+            <table class="data-table data-table--stack">
+                <thead><tr><th>Topic or preference</th><th>Value</th><th>Actions</th></tr></thead>
+                <tbody>
+                    <template x-for="item in items" :key="section + '-' + item.id">
+                        <tr>
+                            <td data-label="Topic or preference">
+                                <strong x-text="label(item)"></strong>
+                                <div class="text-muted text-sm" x-show="item.kind" x-text="item.room || 'All rooms'"></div>
+                            </td>
+                            <td data-label="Value">
+                                <span x-show="active !== item.id || deleting" x-text="item.value"></span>
+                                <template x-if="active === item.id && !deleting">
+                                    <input type="text" class="form-input" :aria-label="'New value for ' + label(item)"
+                                           autocomplete="off" :maxlength="section === 'preferences' ? 160 : 240"
+                                           :disabled="busy" x-model="draft" @keydown.enter.prevent="save(item)"
+                                           @keydown.escape="cancel()" x-init="$nextTick(() => $el.focus())">
+                                </template>
+                                <strong x-show="active === item.id && deleting" class="text-danger" role="alert"
+                                        x-text="section === 'household' ? 'Delete for everyone?' : 'Delete permanently?'"></strong>
+                            </td>
+                            <td data-label="Actions">
+                                <div class="page-actions gap-sm" x-show="active !== item.id">
+                                    <button type="button" class="btn btn-sm btn-secondary" :disabled="busy || active !== null" @click="begin(item, false)">Edit</button>
+                                    <button type="button" class="btn btn-sm btn-secondary" :disabled="busy || active !== null" @click="begin(item, true)">Delete</button>
+                                </div>
+                                <div class="page-actions gap-sm" x-show="active === item.id">
+                                    <button type="button" class="btn btn-sm" :class="deleting ? 'btn-danger' : 'btn-primary'"
+                                            :disabled="busy || (!deleting && !draft.trim())" @click="save(item)"
+                                            x-text="deleting ? 'Confirm deletion' : 'Save'"></button>
+                                    <button type="button" class="btn btn-sm btn-secondary" :disabled="busy" @click="cancel()">Cancel</button>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+<script>
+function memoryPage() {
+    return {
+        tabs: [
+            {id: 'household', title: 'Household facts', hint: 'Changes here apply to everyone in the household.'},
+            {id: 'personal', title: 'Personal facts', hint: 'Facts for the Home Assistant account linked to this login.'},
+            {id: 'preferences', title: 'Preferences', hint: 'Personal music, playback and lighting defaults. Editing keeps the same room.'},
+        ],
+        section: 'household', personal: null, items: [], loaded: false, busy: false, generation: 0,
+        active: null, deleting: false, draft: '', error: '', notice: '',
+        get current() { return this.tabs.find(tab => tab.id === this.section); },
+        label(item) {
+            if (!item.kind) return item.topic;
+            const name = item.kind.replaceAll('_', ' ');
+            return name.charAt(0).toUpperCase() + name.slice(1);
+        },
+        begin(item, deleting) {
+            this.active = item.id;
+            this.deleting = deleting;
+            this.draft = deleting ? '' : item.value;
+            this.error = this.notice = '';
+        },
+        cancel() {
+            this.active = null;
+            this.deleting = false;
+            this.draft = this.error = '';
+        },
+        clear() {
+            this.generation++;
+            this.items = [];
+            this.loaded = this.busy = false;
+            this.section = 'household';
+            this.personal = null;
+            this.notice = '';
+            this.cancel();
+        },
+        async load(section, notice = '') {
+            this.clear();
+            const generation = this.generation;
+            this.section = section;
+            this.notice = notice;
+            this.busy = true;
+            try {
+                const data = await window.dashboardApi.json('/api/admin/memory/' + section);
+                if (generation !== this.generation) return;
+                this.items = data.items;
+                this.personal = data.personal_available;
+                this.loaded = true;
+            } catch (e) {
+                if (generation !== this.generation) return;
+                this.error = 'Could not load entries. Refresh or return to household facts.';
+            } finally {
+                if (generation === this.generation) this.busy = false;
+            }
+        },
+        async save(item) {
+            if (this.busy || this.active !== item.id || (!this.deleting && !this.draft.trim())) return;
+            const generation = this.generation;
+            this.busy = true;
+            this.error = '';
+            try {
+                const options = this.deleting ? {method: 'DELETE'} : {
+                    method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({value: this.draft}),
+                };
+                await window.dashboardApi.json('/api/admin/memory/' + this.section + '/' + item.id, options);
+                if (generation !== this.generation) return;
+                await this.load(this.section, this.deleting ? 'Entry deleted.' : 'Changes saved.');
+            } catch (e) {
+                if (generation !== this.generation) return;
+                this.busy = false;
+                if (e.status === 401 || e.status === 403 || e.code === 'auth_expired') this.clear();
+                this.error = e.status === 422 ? 'Enter a short, single line of plain text.'
+                    : 'Could not confirm the change. Cancel and refresh to check the latest value.';
+            }
+        },
+    };
+}
+</script>
+{% endblock %}

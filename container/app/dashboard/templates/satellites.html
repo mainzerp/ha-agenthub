@@ -12,7 +12,7 @@
 
     <div class="page-header">
         <div class="page-header-text">
-            <p class="page-subtitle">Home Assistant Assist satellites (for example Echo Shows running ESPHome firmware) with their room, availability, capabilities, associated media players and agent visibility. Links between a satellite and its players come from the Home Assistant device and entity registries. The overview refreshes every 30s while this tab is visible. Timer snapshots and pipeline timings refresh on demand.</p>
+            <p class="page-subtitle">Home Assistant Assist satellites (for example Echo Shows running ESPHome firmware) with their room, availability, capabilities, associated media players and agent visibility. Links between a satellite and its players come from the Home Assistant device and entity registries. The overview refreshes every 30s while this tab is visible. Timers, pipeline timings and speaker results are checked on demand.</p>
         </div>
         <div class="page-actions gap-sm">
             <span class="text-muted" x-show="loaded" x-text="satellites.length + ' satellite(s)'"></span>
@@ -78,6 +78,41 @@
                 </table>
             </div>
         </div>
+    </section>
+
+    <section class="card mb-md" aria-labelledby="speaker-results-heading">
+        <div class="section-header">
+            <h2 class="section-title mt-0 mb-0" id="speaker-results-heading">Speaker identification</h2>
+            <button type="button" class="btn btn-sm btn-secondary" @click="loadSpeakerResults()" :disabled="loadingSpeakers"
+                    x-text="loadingSpeakers ? 'Loading...' : speakerReport ? 'Refresh comparison' : 'Compare devices'">Compare devices</button>
+        </div>
+        <p class="text-muted text-sm m-0">Compare recent voice matches across satellites. Audio recording is not required.</p>
+        <p class="alert alert-error mt-sm mb-0" x-show="speakerError" x-text="speakerError" role="alert" x-cloak></p>
+        <template x-if="speakerReport">
+            <div class="mt-sm">
+                <p class="text-sm" role="status" x-text="speakerReport.devices.length ? 'Last ' + speakerReport.window_days + ' days · Checked ' + speakerCheckedAt : 'No visible satellites.'"></p>
+                <div x-show="speakerReport.devices.length" class="table-container-flush">
+                    <table class="data-table data-table--stack" aria-label="Speaker results by device">
+                        <thead><tr><th>Device</th><th>Match rate</th><th>Identified</th><th>Unknown</th><th>Too short</th><th>Timeout</th><th>Other</th></tr></thead>
+                        <tbody>
+                            <template x-for="row in speakerReport.devices" :key="row.device_id">
+                                <tr>
+                                    <td class="cell-title" data-label="Device" :title="row.device_id" x-text="runDevice(row.device_id)"></td>
+                                    <td data-label="Match rate" class="fw-600 tabular-nums" x-text="speakerRate(row.counts)"></td>
+                                    <td data-label="Identified" x-text="row.counts ? row.counts.identified : '—'"></td>
+                                    <td data-label="Unknown" x-text="row.counts ? row.counts.unknown : '—'"></td>
+                                    <td data-label="Too short" x-text="row.counts ? row.counts.too_short : '—'"></td>
+                                    <td data-label="Timeout" x-text="row.counts ? row.counts.timeout : '—'"></td>
+                                    <td data-label="Other" x-text="row.counts ? row.counts.other : '—'"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+                <p class="text-muted text-sm mt-sm mb-0">Match rate counts identified speakers among identified and unknown results. A match can be wrong or arrive too late for personalization. Only retained traces with a speaker result count. Other includes unavailable profiles and processing errors.</p>
+                <p class="text-muted text-sm mt-sm mb-0">For a fair comparison, try the same sentences on each device. If one device has many unknown results, check the samples in <a href="{{ root_url(request, '/dashboard/voice-profiles') }}">Voice Profiles</a> and enroll there too.</p>
+            </div>
+        </template>
     </section>
 
     <!-- Loading -->
@@ -479,6 +514,10 @@ function satellitesPage() {
         loadingTimings: false,
         pipelineError: '',
         timingRuns: null,
+        speakerReport: null,
+        loadingSpeakers: false,
+        speakerError: '',
+        speakerCheckedAt: '',
         timingsPartial: false,
         _timingRequest: 0,
         unlinked: [],
@@ -677,6 +716,28 @@ function satellitesPage() {
         },
 
         // Only explicit button clicks request Assist diagnostics. The overview keeps its own polling cycle.
+        async loadSpeakerResults() {
+            if (this.loadingSpeakers) return;
+            this.loadingSpeakers = true;
+            this.speakerError = '';
+            this.speakerReport = null;
+            try {
+                const report = await window.dashboardApi.json('/api/admin/satellites/speaker-results');
+                this.speakerCheckedAt = new Date().toLocaleTimeString();
+                this.speakerReport = report;
+            } catch (e) {
+                if (e.code !== 'auth_expired') this.speakerError = 'Unable to compare speaker results. Try again.';
+            } finally {
+                this.loadingSpeakers = false;
+            }
+        },
+
+        speakerRate(counts) {
+            if (!counts) return 'No results';
+            const decisions = counts.identified + counts.unknown;
+            return decisions ? Math.round(100 * counts.identified / decisions) + '%' : 'No decisions';
+        },
+
         async loadPipelines() {
             if (this.loadingPipelines) return;
             this.loadingPipelines = true;

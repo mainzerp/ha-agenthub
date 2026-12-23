@@ -2,8 +2,9 @@
 
 import asyncio
 import logging
+import unicodedata
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from app.agents.conversation_scope import current_identity
 from app.models.agent import TaskContext
@@ -14,6 +15,35 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def clean_memory_text(value: object) -> str:
+    """Apply the same single-line input rules to voice and dashboard writes."""
+    from app.agents.base import sanitize_untrusted_text
+
+    if not isinstance(value, str) or any(unicodedata.category(char).startswith("C") for char in value):
+        raise ValueError("Expected plain text")
+    text = " ".join(value.split())
+    if text != sanitize_untrusted_text(text) or (value and not text):
+        raise ValueError("Invalid memory text")
+    return text
+
+
+class FactIntent(NamedTuple):
+    """The classifier alone selects the allowed operation and memory scope."""
+
+    action: Literal["read", "save", "forget"]
+    scope: Literal["personal", "household", "both"]
+
+
+FACT_MARKERS = {
+    "[FACT_READ]": FactIntent("read", "both"),
+    "[PERSONAL_READ]": FactIntent("read", "personal"),
+    "[PERSONAL_SAVE]": FactIntent("save", "personal"),
+    "[PERSONAL_FORGET]": FactIntent("forget", "personal"),
+    "[HOUSEHOLD_READ]": FactIntent("read", "household"),
+    "[HOUSEHOLD_SAVE]": FactIntent("save", "household"),
+    "[HOUSEHOLD_FORGET]": FactIntent("forget", "household"),
+}
 PREFERENCE_MARKER = "[PREFERENCE]"
 PREFERENCE_KINDS = {
     "light-agent": {"lighting"},
@@ -37,6 +67,7 @@ class PreferenceTurn:
     area_name: str | None = None
     loaded: bool = False
     personalized: bool = False
+    fact_intent: FactIntent | None = None
 
     async def load(self) -> None:
         """One bounded read, only for potentially personalized actions."""
@@ -90,9 +121,13 @@ async def prepare_preferences(
     turn = current_preferences()
     if turn is None:
         return
-    if live and len(classifications) == 1 and classifications[0][:2] == ("general-agent", PREFERENCE_MARKER):
-        turn.manage = True
-        turn.request = user_text
-    elif any(agent in PREFERENCE_KINDS for agent, _, _ in classifications):
+    if live and len(classifications) == 1:
+        agent, marker, confidence = classifications[0]
+        if agent == "general-agent" and confidence != 0 and (marker == PREFERENCE_MARKER or marker in FACT_MARKERS):
+            turn.manage = True
+            turn.fact_intent = FACT_MARKERS.get(marker)
+            turn.request = user_text
+            return
+    if any(agent in PREFERENCE_KINDS for agent, _, _ in classifications):
         await turn.load()
         turn.personalized = any(turn.affects(agent) for agent, _, _ in classifications)

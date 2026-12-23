@@ -34,11 +34,6 @@ Live pipeline in board format — headings are columns, cards are
   `agents/actionable.py:337-440`). Next step: owner decides whether to
   re-ratify the directive or move the code back. Verify: prime-directives.md
   and architecture.md describe the same path.
-- User and agent memory · priority: P2 · area: memory
-  MEM-06 covers explicit playback and lighting defaults. General facts and
-  a dashboard editor remain open. Next step: define which facts users can
-  save, inspect and forget, how to limit retention and how to keep stored
-  text out of instructions. Verify per-user control across conversations.
 - Evaluate Haru-4B full-duplex voice once HA supports bidirectional audio · priority: P3 · area: voice
   Outcome: a decision whether a full-duplex speech model can replace the
   STT -> LLM -> TTS chain for voice turns. Blocked: Home Assistant has no
@@ -55,6 +50,12 @@ Live pipeline in board format — headings are columns, cards are
   German voice input once HA exposes the stream.
 
 ## In Progress
+
+- User and agent memory · priority: P2 · area: memory
+  Review, correct and delete MEM-04 facts and MEM-06 playback and lighting
+  preferences at `/dashboard/memory`. Check with a dedicated mapped login and
+  an unmapped login. Only the former should see its personal entries. Change
+  an entry by voice while editing it and verify that the stale edit fails.
 
 - Satellites 1/7 — Satellite context and discovery · priority: P1 · area: voice
   Associate Assist satellites with devices, areas and available features.
@@ -160,6 +161,16 @@ Live pipeline in board format — headings are columns, cards are
   artwork, track changes and return to the music page after a question on
   the playing Show. Check the actual target in the trace if they differ.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
+  MEM-04 adds [personal and household facts](../docs/user-guide.md#personal-and-household-facts).
+  From `container`, run `python -m pytest tests/test_fact_tool.py tests/test_fact_repository.py tests/test_fact_routing_examples.py -q`.
+  Live check pending. Save a shared battery location, ask on a second Show
+  as another linked user and as a guest. Check an update and deletion across
+  accounts. Confirm a dated visit goes only to the intended shared calendar.
+  MEM-07 adds an on-demand [speaker comparison](../docs/user-guide.md#compare-speaker-identification-across-devices)
+  to `/dashboard/satellites`. Synthetic tests cover two microphones, an
+  ambiguous match and a short turn. Hardware check pending. Speak the same
+  sentences on two Shows, verify the names in Voice Profiles, then compare
+  unknown and short turns for each device. Repeat with a guest.
   MEM-06 adds [personal lighting and playback defaults](../docs/user-guide.md#personal-lighting-and-playback-defaults).
   From `container`, run `python -m pytest tests/test_preference_scope.py tests/test_voice_orchestrator.py -q`.
   Hardware check pending. As a linked speaker, save a station and a kitchen

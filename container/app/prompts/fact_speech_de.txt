@@ -1,0 +1,12 @@
+{
+  "unknown": "Ich kann dich nicht eindeutig zuordnen. Deshalb kann ich auf gespeicherte Fakten nicht zugreifen.",
+  "clarify": "Welchen einzelnen Fakt meinst du? Sag bitte dazu, ob er für dich oder für den Haushalt gilt.",
+  "unavailable": "Ich kann gerade nicht auf die gespeicherten Fakten zugreifen.",
+  "not_found": "Dazu habe ich keinen passenden Eintrag gefunden.",
+  "personal_saved": "Ich habe mir das für dich persönlich gemerkt.",
+  "household_saved": "Ich habe mir das für den Haushalt gemerkt.",
+  "personal_removed": "Ich habe deinen persönlichen Eintrag gelöscht.",
+  "household_removed": "Ich habe den gemeinsamen Eintrag gelöscht.",
+  "read": "Ich konnte den Eintrag nicht wiedergeben. Bitte frag noch einmal.",
+  "listed": "Ich konnte die Themen nicht zusammenfassen. Bitte frag noch einmal."
+}

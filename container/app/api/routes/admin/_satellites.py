@@ -330,6 +330,40 @@ async def get_satellite_timers(
     return snapshot
 
 
+def _satellites_by_device(registry: EntityRegistryInfo) -> dict[str, list[str]]:
+    by_device: dict[str, list[str]] = {}
+    for eid, device_id in sorted(registry.device_ids.items()):
+        if eid.startswith("assist_satellite.") and eid not in registry.hidden_ids and device_id:
+            by_device.setdefault(device_id, []).append(eid)
+    return by_device
+
+
+@router.get("/satellites/speaker-results")
+async def get_satellite_speaker_results(request: Request, response: Response):
+    """Compare recent speaker decisions without polling traces or reading recordings."""
+    unavailable = "Speaker results unavailable. Check the device registry and try again."
+    client = getattr(request.app.state, "ha_client", None)
+    if client is None:
+        raise HTTPException(503, unavailable)
+    try:
+        async with asyncio.timeout(8.0):
+            registry, loaded = await _load_registry(client)
+            if not loaded:
+                raise HTTPException(503, unavailable)
+            device_ids = sorted(_satellites_by_device(registry))
+            counts = await TraceSummaryRepository.speaker_results_by_device(device_ids, days=ACTIVITY_WINDOW_DAYS)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.debug("Speaker comparison failed", exc_info=True)
+        raise HTTPException(503, unavailable) from None
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "window_days": ACTIVITY_WINDOW_DAYS,
+        "devices": [{"device_id": device_id, "counts": counts.get(device_id)} for device_id in device_ids],
+    }
+
+
 @router.get("/satellites")
 async def get_satellites_overview(request: Request):
     """List Assist satellites with room, availability, players, visibility and recent activity."""
@@ -344,12 +378,7 @@ async def get_satellites_overview(request: Request):
     directory = get_device_directory()
     profiles = await _load_profiles()
 
-    satellite_ids = sorted(
-        eid for eid in registry.device_ids if eid.startswith("assist_satellite.") and eid not in registry.hidden_ids
-    )
-    by_device: dict[str, list[str]] = {}
-    for eid in satellite_ids:
-        by_device.setdefault(registry.device_ids[eid], []).append(eid)
+    by_device = _satellites_by_device(registry)
     players_by_device: dict[str, list[str]] = {}
     volumes_by_device: dict[str, list[str]] = {}
     for eid, device_id in sorted(registry.device_ids.items()):

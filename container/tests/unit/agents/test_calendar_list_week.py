@@ -173,7 +173,9 @@ class TestPromptCoversWeekRanges:
     async def test_prompt_documents_week_rules_and_examples(self):
         text = CalendarAgent()._load_prompt("calendar")
         assert "this week" in text and "next week" in text
-        assert "NEVER ask which calendar" in text
+        assert "no calendar preference, NEVER ask which calendar" in text
+        assert "If the intended shared calendar cannot be identified, ask which calendar" in text
+        assert "Never silently substitute a personal default" in text
         for needle in ("2024-06-13 10:30:00", "2024-06-16 23:59:59", "2024-06-17 00:00:00", "2024-06-23 23:59:59"):
             assert needle in text
         assert text.count('"action": "list_events"') >= 5

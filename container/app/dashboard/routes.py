@@ -295,6 +295,15 @@ async def persons_page(
     return _render_dashboard(request, "persons.html")
 
 
+@router.get("/memory", response_class=HTMLResponse)
+async def memory_page(
+    request: Request,
+    _session: dict = Depends(require_admin_session_redirect),
+):
+    """Manage household and personal memory."""
+    return _render_dashboard(request, "memory.html")
+
+
 @router.get("/voice-profiles", response_class=HTMLResponse)
 async def voice_profiles_page(
     request: Request,

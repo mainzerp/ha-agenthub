@@ -100,6 +100,11 @@ class TestDashboardLoginRequired:
         assert resp.status_code == 303
         assert "/dashboard/login" in resp.headers.get("location", "")
 
+    async def test_memory_page_requires_auth(self, no_session_client: httpx.AsyncClient):
+        resp = await no_session_client.get("/dashboard/memory")
+        assert resp.status_code == 303
+        assert "/dashboard/login" in resp.headers.get("location", "")
+
     async def test_login_page_accessible_without_session(self, no_session_client: httpx.AsyncClient):
         resp = await no_session_client.get("/dashboard/login")
         assert resp.status_code == 200
@@ -468,6 +473,16 @@ class TestDashboardTemplateRendering:
         item = group["items"][keys.index("satellites")]
         assert item["href"] == "/dashboard/satellites"
         assert item["icon_id"] == "speaker"
+
+    async def test_memory_page_has_active_domain_data_link(self, dashboard_client: httpx.AsyncClient):
+        from app.dashboard.nav_config import NAV_GROUPS
+
+        group = next(g for g in NAV_GROUPS if g["key"] == "domain_data")
+        item = next(i for i in group["items"] if i["key"] == "memory")
+        assert item["href"] == "/dashboard/memory"
+        resp = await dashboard_client.get(item["href"])
+        assert resp.status_code == 200
+        assert re.search(r'href="/dashboard/memory"[^>]*aria-current="page"', resp.text)
 
     async def test_logs_page_contains_alpine_component(self, dashboard_client: httpx.AsyncClient):
         resp = await dashboard_client.get("/dashboard/logs")

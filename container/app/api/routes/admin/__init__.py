@@ -50,6 +50,7 @@ from ._llm_providers import (
 from ._llm_providers import (
     router as _llm_providers_router,
 )
+from ._memory import router as _memory_router
 from ._misc import (
     ContainerApiKeySetPayload,
     FernetKeyBackupPayload,
@@ -94,6 +95,7 @@ router.include_router(_ha_connection_router)
 router.include_router(_timers_router)
 router.include_router(_satellites_router)
 router.include_router(_agents_router)
+router.include_router(_memory_router)
 router.include_router(_misc_router)
 router.include_router(_voice_router)
 

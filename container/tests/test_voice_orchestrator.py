@@ -290,6 +290,7 @@ def _make_orchestrator():
             AgentCard(agent_id="light-agent", name="Light Agent", description="", skills=["light"]),
             AgentCard(agent_id="general-agent", name="General Agent", description="", skills=["general"]),
             AgentCard(agent_id="send-agent", name="Send Agent", description="", skills=["send"]),
+            AgentCard(agent_id="calendar-agent", name="Calendar Agent", description="", skills=["calendar"]),
         ]
     )
     orchestrator = OrchestratorAgent(dispatcher=dispatcher, registry=registry, cache_manager=cache_manager)
@@ -436,6 +437,64 @@ class TestOrchestratorSpeakerAttach:
             assert turn.items == items
             lookup.assert_awaited_once_with("ha-anna")
         orch._cache_manager.store_routing.assert_not_called()
+
+    @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize(
+        ("raw", "marker", "action", "scope"),
+        [
+            ("Remember for everyone that batteries are in the drawer", "[HOUSEHOLD_SAVE]", "save", "household"),
+            ("Where are the batteries?", "[FACT_READ]", "read", "both"),
+            ("Add next Saturday's visit to the shared Family calendar", None, None, None),
+        ],
+    )
+    async def test_fact_or_calendar_dispatch(
+        self, speaker_service, voice_enabled, streaming, raw, marker, action, scope, monkeypatch
+    ):
+        from app.agents.preferences import current_preferences
+
+        orch, dispatcher = _make_orchestrator()
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        agent = "general-agent" if marker else "calendar-agent"
+        classify = AsyncMock(return_value=f"{agent} (100%): {marker or raw}")
+        monkeypatch.setattr("app.llm.client.complete", classify)
+        _resolved(speaker_service, "facts", _IDENTIFIED)
+        task = make_ingress_task(raw, "facts", TaskContext(source="ha", device_id="left"))
+        orch._store_turn = AsyncMock()
+        captured = []
+
+        async def dispatch(request):
+            captured.append((current_preferences(), request.params["task"].description))
+            return {"speech": "OK"}
+
+        async def stream(request):
+            await dispatch(request)
+            yield {"token": "OK", "done": True}
+
+        dispatcher.dispatch = dispatch
+        dispatcher.dispatch_stream = stream
+        if streaming:
+            chunks = [c async for c in orch.handle_task_stream(task)]
+            result = chunks[-1]
+            assert result["done"]
+        else:
+            result = await orch.handle_task(task)
+        assert current_preferences() is None
+        assert result["routed_to"] == agent
+        assert not result.get("action_executed")
+        ((turn, description),) = captured
+        assert turn.owner == "ha-anna"
+        if marker:
+            assert turn.manage and turn.request == raw
+            assert (turn.fact_intent.action, turn.fact_intent.scope) == (action, scope)
+            orch._store_turn.assert_not_awaited()
+            orch._cache_manager.store_routing.assert_not_called()
+            orch._cache_manager.store_response.assert_not_called()
+        else:
+            assert not turn.manage and turn.fact_intent is None
+            assert description == raw
 
     @pytest.mark.parametrize("streaming", [False, True])
     @pytest.mark.parametrize(

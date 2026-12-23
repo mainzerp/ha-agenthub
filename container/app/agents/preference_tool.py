@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.agents.base import sanitize_untrusted_text, wrap_untrusted_data
-from app.agents.preferences import PreferenceTurn, preference_repository
+from app.agents.preferences import PreferenceTurn, clean_memory_text, preference_repository
 from app.agents.tool_calling import LocalTool
 
 logger = logging.getLogger(__name__)
@@ -27,12 +26,7 @@ class _PreferenceArgs(BaseModel):
     @field_validator("room", "value", mode="before")
     @classmethod
     def clean_text(cls, value: object) -> str:
-        if not isinstance(value, str) or any(unicodedata.category(c).startswith("C") for c in value):
-            raise ValueError("Expected plain text")
-        text = " ".join(value.split())
-        if text != sanitize_untrusted_text(text) or (value and not text):
-            raise ValueError("Invalid preference text")
-        return text
+        return clean_memory_text(value)
 
     @field_validator("room", mode="before")
     @classmethod

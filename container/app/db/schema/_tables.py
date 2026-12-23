@@ -54,12 +54,24 @@ SATELLITE_PROFILES_DDL = """
 
 USER_PREFERENCES_DDL = """
     CREATE TABLE IF NOT EXISTS user_preferences (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner TEXT NOT NULL CHECK (trim(owner) <> ''),
         kind TEXT NOT NULL,
         room TEXT NOT NULL,
         value TEXT NOT NULL,
         UNIQUE (owner, kind, room)
+    )
+"""
+
+
+USER_FACTS_DDL = """
+    CREATE TABLE IF NOT EXISTS user_facts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope TEXT NOT NULL CHECK (scope = 'household' OR scope GLOB 'user:?*'),
+        topic_key TEXT NOT NULL,
+        topic TEXT NOT NULL CHECK (length(topic) BETWEEN 1 AND 80),
+        value TEXT NOT NULL CHECK (length(value) BETWEEN 1 AND 240),
+        UNIQUE (scope, topic_key)
     )
 """
 
@@ -478,3 +490,4 @@ async def _create_tables(db: aiosqlite.Connection) -> None:
     await db.execute(VOICE_TURNS_DDL)
     await db.execute(SATELLITE_PROFILES_DDL)
     await db.execute(USER_PREFERENCES_DDL)
+    await db.execute(USER_FACTS_DDL)
