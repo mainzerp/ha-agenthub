@@ -4,6 +4,13 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-23 — Count down satellite timers in the dashboard
+
+A timer check reads several Home Assistant entities. Keep the one-second clock
+in the browser and refresh only the open report for the selected device while
+it lists timers and the tab is visible. Check again at local expiry because
+only the device can confirm ringing. See [native countdowns](../docs/user-guide.md#native-satellite-countdowns).
+
 ## 2026-12-22 — Resume recent topics across Assist sessions
 
 Assist can start a new conversation on the same Show before the speaker has

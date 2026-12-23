@@ -160,7 +160,7 @@
                             <div class="text-sm">
                                 <div class="flex-between flex-wrap gap-xs mt-sm" role="status">
                                     <strong x-text="timerSummary()"></strong>
-                                    <span class="text-muted text-xs" x-text="'Snapshot ' + checkedAt"></span>
+                                    <span class="text-muted text-xs" x-text="'Last checked ' + checkedAt + (snapshot.timers?.length ? ' · Auto-refresh on' : '')"></span>
                                 </div>
                                 <template x-for="(timer, index) in (snapshot.timers || [])" :key="index">
                                     <div class="flex-between flex-wrap gap-sm mt-sm">
@@ -168,7 +168,7 @@
                                         <div class="sat-chips">
                                             <span class="badge" :class="timer.status === 'paused' ? 'badge-yellow' : 'badge-green'"
                                                   x-text="timer.status === 'paused' ? 'Paused' : 'Active'"></span>
-                                            <span class="text-mono tabular-nums" x-text="timerClock(timer.remaining) + ' left'"></span>
+                                            <span class="text-mono tabular-nums" x-text="timerClock(remainingSeconds(timer)) + ' left'"></span>
                                         </div>
                                     </div>
                                 </template>
@@ -553,8 +553,44 @@ function satellitesPage() {
         // The keyed satellite card owns its snapshot independently of the overview polling cycle.
         timerPanel() {
             var request = 0;
+            var stopTracking = () => {};
+
+            function track(panel, data) {
+                stopTracking();
+                panel.elapsed = 0;
+                if (!Array.isArray(data.timers) || !data.timers.length) return;
+
+                const started = Date.now();
+                const running = data.timers.filter(t => t.status === 'active' && t.remaining > 0);
+                const refreshAfter = running.reduce((delay, t) => Math.min(delay, t.remaining), 30);
+                let timeout;
+                // Compute elapsed time from the snapshot so delayed callbacks never slow the clock.
+                const tick = (resumed = false) => {
+                    clearTimeout(timeout);
+                    if (document.hidden) return;
+                    const ms = Math.max(0, Date.now() - started);
+                    panel.elapsed = Math.floor(ms / 1000);
+                    // Keep the clock moving while a refresh is in flight. Paused lists only need a sync.
+                    if (running.some(t => t.remaining > panel.elapsed)) {
+                        timeout = setTimeout(tick, 1000 - (ms % 1000));
+                    } else if (panel.elapsed < refreshAfter) {
+                        timeout = setTimeout(tick, refreshAfter * 1000 - ms);
+                    }
+                    if (resumed || panel.elapsed >= refreshAfter) panel.checkTimers(data.device_id);
+                };
+                const visibilityChanged = () => tick(true);
+                document.addEventListener('visibilitychange', visibilityChanged);
+                stopTracking = () => {
+                    clearTimeout(timeout);
+                    document.removeEventListener('visibilitychange', visibilityChanged);
+                    stopTracking = () => {};
+                };
+                tick();
+            }
+
             return {
                 checking: false,
+                elapsed: 0,
                 timerError: '',
                 snapshot: null,
                 checkedAt: '',
@@ -562,6 +598,7 @@ function satellitesPage() {
 
                 hideTimers() {
                     request++;
+                    stopTracking();
                     this.checking = false;
                     this.timerError = '';
                     this.snapshot = null;
@@ -570,14 +607,19 @@ function satellitesPage() {
                 },
 
                 destroy() {
-                    request++;
+                    this.hideTimers();
+                },
+
+                remainingSeconds(timer) {
+                    return timer.status === 'active' ? Math.max(0, timer.remaining - this.elapsed) : timer.remaining;
                 },
 
                 async checkTimers(deviceId) {
                     if (!deviceId || this.checking) return;
-                    this.hideTimers();
-                    var token = request;
+                    if (this.snapshot && this.snapshot.device_id !== deviceId) this.hideTimers();
+                    var token = ++request;
                     this.checking = true;
+                    this.timerError = '';
                     try {
                         var data = await window.dashboardApi.json(
                             '/api/admin/satellites/timers?device_id=' + encodeURIComponent(deviceId)
@@ -592,8 +634,11 @@ function satellitesPage() {
                         ];
                         this.checkedAt = new Date().toLocaleTimeString();
                         this.snapshot = data;
+                        track(this, data);
                     } catch (e) {
-                        if (token !== request || e.code === 'auth_expired') return;
+                        if (token !== request) return;
+                        this.hideTimers();
+                        if (e.code === 'auth_expired') return;
                         this.timerError = e.status === 404
                             ? 'Check that one Assist satellite on this device is visible to timer-agent.'
                             : 'Could not check timers. Check the Home Assistant connection and try again.';

@@ -16,7 +16,8 @@ def test_timer_panel_is_a_read_only_snapshot_on_each_card():
     card = template.split('x-for="sat in satellites"', 1)[1]
     panel = card.split('x-data="timerPanel()"', 1)[1].split("</section>", 1)[0]
     assert '@click="checkTimers(sat.device_id)"' in panel and "Refresh timers" in panel
-    assert "Snapshot " in panel and "timer-agent visibility" in panel
+    assert "Last checked " in panel and "timer-agent visibility" in panel
+    assert "remainingSeconds(timer)" in panel
     assert 'x-text="row.id"' in panel and 'x-text="timer.name ||' in panel
     assert "x-html" not in panel and "x-init" not in panel
     assert "checkTimers(" not in template.split("async load()", 1)[1].split("timerPanel()", 1)[0]
@@ -104,21 +105,63 @@ def _run_dashboard_scenario(scenario: str):
     assert result.returncode == 0, result.stderr
 
 
-def test_timer_snapshots_are_isolated_and_handle_stale_replies():
-    _run_dashboard_scenario("""
+_TIMER_PANEL = """
 const assert = require('node:assert/strict');
 const calls = [];
-const window = {dashboardApi: {json: url => new Promise((resolve, reject) => calls.push({url, resolve, reject}))}};
+const jobs = new Map();
+const listeners = new Set();
+let now = 100000, next = 0;
+Date.now = () => now;
+const setTimeout = (run, delay) => {
+    jobs.set(++next, {run, due: now + delay});
+    return next;
+};
+const clearTimeout = id => jobs.delete(id);
+// Emulate a delayed browser tick rather than replaying every missed second.
+function advance(seconds) {
+    now += seconds * 1000;
+    for (const [id, job] of [...jobs]) {
+        if (job.due <= now && jobs.delete(id)) job.run();
+    }
+}
+const document = {
+    hidden: false,
+    addEventListener(event, fn) { assert.equal(event, 'visibilitychange'); listeners.add(fn); },
+    removeEventListener(event, fn) { assert.equal(event, 'visibilitychange'); listeners.delete(fn); },
+};
+function hideTab(hidden) {
+    document.hidden = hidden;
+    for (const fn of [...listeners]) fn();
+}
+const window = {document, setTimeout, clearTimeout, dashboardApi: {
+    json: url => new Promise((resolve, reject) => calls.push({url, resolve, reject}))
+}};
+const flush = () => new Promise(resolve => setImmediate(resolve));
 // An unresolved Promise alone does not keep Node alive. Require the final assertion to run.
 process.exitCode = 1;
 const page = satellitesPage();
 const first = page.timerPanel(), second = page.timerPanel();
+const active = {status: 'active', name: 'Tea', remaining: 90, created_duration: 120};
+const paused = {status: 'paused', name: null, remaining: 13, created_duration: 60};
 const data = {
     device_id: 'a/b', satellite: {status: 'ready'}, timer_list: {entity_id: 'timer_list.tea', status: 'ready'},
     ringing_sensor: {status: 'not_visible'}, stop_button: {status: 'missing'},
-    timers: [{status: 'active'}, {status: 'paused'}]
+    timers: [active, paused]
 };
-(async () => {
+"""
+
+
+def _run_timer_scenario(scenario: str):
+    _run_dashboard_scenario(
+        _TIMER_PANEL
+        + "\n(async () => {\n"
+        + scenario
+        + "\nprocess.exitCode = 0;\n})().catch(err => console.error(err));"
+    )
+
+
+def test_timer_snapshots_are_isolated_and_handle_stale_replies():
+    _run_timer_scenario("""
     assert.equal(calls.length, 0);
     const old = first.checkTimers('a/b');
     await first.checkTimers('a/b');
@@ -162,6 +205,85 @@ const data = {
     calls.at(-1).resolve({...data, device_id: 'other'});
     await detached;
     assert.equal(second.snapshot, null);
-    process.exitCode = 0;
-})().catch(err => { console.error(err); });
+    assert.equal(jobs.size + listeners.size, 0);
 """)
+
+
+def test_timer_countdown_uses_elapsed_time_and_syncs_without_overlap():
+    _run_timer_scenario("""
+    const opened = first.checkTimers(data.device_id);
+    calls[0].resolve(data);
+    await opened;
+    advance(7);
+    assert.equal(first.remainingSeconds(active), 83);
+    assert.equal(first.remainingSeconds(paused), 13);
+    advance(22);
+    assert.equal(calls.length, 1);
+    advance(1);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, calls[0].url);
+    assert.equal(first.snapshot, data);
+    advance(31);
+    assert.equal(first.remainingSeconds(active), 29);
+    assert.equal(calls.length, 2);
+    calls[1].resolve({...data, timers: [paused]});
+    await flush();
+    advance(30);
+    assert.equal(calls.length, 3);
+    assert.equal(first.remainingSeconds(paused), 13);
+    calls[2].reject({status: 503});
+    await flush();
+    assert.ok(first.timerError);
+    assert.equal(first.snapshot, null);
+    assert.equal(jobs.size + listeners.size, 0);
+""")
+
+
+def test_local_expiry_syncs_once_and_empty_list_stops_polling():
+    _run_timer_scenario("""
+    const short = {...active, remaining: 2};
+    const opened = first.checkTimers(data.device_id);
+    calls[0].resolve({...data, timers: [short]});
+    await opened;
+    advance(1);
+    assert.equal(first.remainingSeconds(short), 1);
+    assert.equal(calls.length, 1);
+    advance(3);
+    assert.equal(first.remainingSeconds(short), 0);
+    assert.equal(calls.length, 2);
+    calls[1].resolve({...data, timers: [{...short, remaining: 0}]});
+    await flush();
+    advance(1);
+    assert.equal(calls.length, 2);
+    advance(29);
+    assert.equal(calls.length, 3);
+    calls[2].resolve({...data, timers: []});
+    await flush();
+    assert.equal(jobs.size + listeners.size, 0);
+    advance(60);
+    assert.equal(calls.length, 3);
+""")
+
+
+@pytest.mark.parametrize("close", ["hideTimers", "destroy"])
+def test_hidden_tab_pauses_polling_and_closed_panel_ignores_late_refresh(close):
+    _run_timer_scenario(
+        """
+    const opened = first.checkTimers(data.device_id);
+    calls[0].resolve(data);
+    await opened;
+    hideTab(true);
+    advance(100);
+    assert.equal(calls.length, 1);
+    hideTab(false);
+    assert.equal(calls.length, 2);
+    first.CLOSE();
+    calls[1].resolve({...data, timers: [paused]});
+    await flush();
+    assert.equal(jobs.size + listeners.size, 0);
+    hideTab(true);
+    hideTab(false);
+    advance(60);
+    assert.equal(calls.length, 2);
+""".replace("CLOSE", close)
+    )

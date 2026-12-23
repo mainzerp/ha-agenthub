@@ -335,7 +335,9 @@ On Home Assistant 2026.12 or later, a compatible Assist satellite can display an
 - Try “Set a tea timer for five minutes”, “Pause the tea timer”, “Resume it”, “Add a minute to the tea timer” and “How long is left?”. If a change cannot be confirmed, check the device's timers before repeating it.
 - “Cancel the tea timer” cancels a countdown. “Silence the ringing timer” stops **all current timer rings on that Show**. To enable this, grant `timer-agent` access to that Show's **Timer ringing** sensor and **Stop ringing** button individually in its visibility settings.
 
-To verify the setup, open **Satellites**, find the device and select **Native timers → Check timers**. The report shows its timer list, ringing sensor, stop button and the time left on active or paused native timers. **Refresh timers** takes another snapshot. The remaining times stay fixed between checks. **Hide** closes the report.
+To verify the setup, open **Satellites**, find the device and select **Native timers → Check timers**. The report shows its timer list, ringing sensor, stop button and the time left on active or paused native timers. Active timers count down in the browser. Paused timers keep their remaining time.
+
+While the report lists timers and the tab is visible, the dashboard checks that device every 30 seconds, when a countdown reaches zero and when you return to the tab. The ringing sensor confirms whether the device is ringing. **Hide** closes the report and stops updates. If the list is empty or a check fails, use **Refresh timers** or **Check timers** to check again.
 
 If a control says **Not visible**, check that device's [timer-agent visibility rules](configuration.md). A failed list read leaves the timer count unknown. This check never starts a countdown or silences a ring.
 

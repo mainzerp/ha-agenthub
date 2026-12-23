@@ -100,9 +100,11 @@ Live pipeline in board format — headings are columns, cards are
 - Satellites 3/7 — Native timers and reminders · priority: P1 · area: timer
   [Native countdowns](satellites.md#3-native-timers-and-reminders) use one
   HA list per selected device. Schema 60 extends factory visibility only.
-  On `/dashboard/satellites`, **Check timers** reads one Show's native
-  countdowns and control status on demand. Next, check all three Shows,
-  grant individual ringing controls as needed and refresh the snapshots.
+  DASH-09 adds [live countdowns](../docs/user-guide.md#native-satellite-countdowns)
+  to **Check timers** at `/dashboard/satellites`. From `container`, run
+  `python -m pytest tests/test_satellite_timer_ui.py -q`. On two Shows, check
+  that remaining time ticks down, pauses sync within 30 seconds, returning to
+  the tab refreshes the report and **Hide** stops requests. Hardware check pending.
   Verify same-name timers on two Shows, display, pause, resume,
   extend, cancel, one ring per expiry, local silence and unaffected reminders.
   TIM-06/07 support explicit room commands and household reads. Verify a
