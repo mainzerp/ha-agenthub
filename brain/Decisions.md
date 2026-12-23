@@ -4,6 +4,28 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-23 — Keep firmware management in Home Assistant
+
+The owner already checks and updates satellite firmware in Home Assistant.
+Drop DASH-12 to avoid duplicating that workflow in the dashboard.
+
+## 2026-12-23 — Leave wake-word coordination to the Echo Shows
+
+The owner reports that the Shows already decide which device responds and
+that false activations are rare. Drop PERF-08 and PERF-09 from this setup.
+Revisit diagnostics only if duplicate or unintended activations become a
+recurring problem.
+
+## 2026-12-23 — Keep voice replies consistent across satellites
+
+Use the same voice policy in every room at any hour. Drop night mode
+(VOI-03) and per-satellite length settings (VOI-04). A confirmation may
+need only a few words while an explanation may need detail. For VOI-05,
+the LLM chooses the wording and length for each request in the existing
+response step. Preserve the processing order and avoid another model call
+so this adds no extra wait. Room and device associations still determine
+which light, player or timer a request targets.
+
 ## 2026-12-23 — Bind private memory access at deployment
 
 The dashboard authenticates a local administrator. It has no proof of the

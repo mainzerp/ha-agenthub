@@ -21,9 +21,7 @@ native features without Kiosk Satellite, a resident browser or a required fork.
 
 - P2 VOI-01 Use whisper detection where available.
 - P2 VOI-02 Lower reply volume when appropriate.
-- P2 VOI-03 Apply room-specific night settings.
-- P2 VOI-04 Set response length per satellite.
-- P1 VOI-05 Keep responses short enough for the native display.
+- P1 VOI-05 On all satellites, let the LLM compose each reply in the existing response step. Keep it as concise as the question allows. Preserve the current processing order and verify that no extra LLM call is introduced.
 - P2 VOI-06 Allow visual-only success feedback on capable screens.
 - P1 VOI-07 Distinguish voice, media, timer and call volume.
 - P1 VOI-08 Preserve native follow-ups without a second wake word.
@@ -36,8 +34,6 @@ native features without Kiosk Satellite, a resident browser or a required fork.
 - P1 PERF-05 Avoid redundant HA reads during a request.
 - P1 PERF-06 Keep display delivery off the speech path.
 - P1 PERF-07 Exercise concurrent requests from multiple satellites.
-- P2 PERF-08 Inspect wake-word arbitration and answered_elsewhere events.
-- P2 PERF-09 Analyse false wakes and cancelled requests.
 - P1 PERF-10 Trace origin, room and selected target.
 - P2 PERF-11 Log failed announcements and alternate delivery targets.
 - P1 PERF-12 Measure and minimise additional device resource use.
@@ -134,7 +130,6 @@ Coordinate personal context with the user and agent memory roadmap card.
 - P2 DASH-09 Show active timers.
 - P2 DASH-10 Test announcements and device features.
 - P2 DASH-11 Manage Drop In permissions.
-- P3 DASH-12 Show firmware and update availability.
 - P1 MEM-01 Scope short-term history to the device.
 - P2 MEM-02 Continue a conversation in another room with verified identity or explicit sharing.
 - P2 MEM-03 Resume conversations by user.

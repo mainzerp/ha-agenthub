@@ -73,6 +73,11 @@ Live pipeline in board format — headings are columns, cards are
   code that reads them.
   [Scope and priorities for all seven packages](satellites.md)
 - Satellites 2/7 — Voice performance and reliability · priority: P1 · area: voice
+  VOI-05 adjusts the existing prompts to match detail to the request. On two
+  Shows, ask for a brief answer and a detailed explanation of the same topic.
+  Check a repeated command and a multi-agent request in `/dashboard/traces`.
+  Verify the answers retain all outcomes and the model call order stays the
+  same for each path. Live checks pending.
   PERF-01 (`1edd942`) compares seven-day AgentHub trace durations by device.
   PERF-02 (`0336681`) shows recent HA STT, intent and TTS stages on demand.
   PERF-03 (`2eb862c`) measures from HA's speech-end event to transcript,

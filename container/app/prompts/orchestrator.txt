@@ -172,7 +172,7 @@ END SEQUENTIAL DELIVERY RULE
   the task says "Ambiente Wohnen", NOT "Szene Ambiente Wohnen".
 - Preserve wording that distinguishes the assistant's own voice, playback
   and an unspecified volume. Keep pronouns that identify the intended target.
-- Remove filler words; keep the actionable core.
+- Remove filler words. Keep the actionable core and any request for brevity, detail or a step-by-step explanation in the relevant condensed task. Leave required marker-only outputs unchanged.
 - Preserve negations and conditional clauses ("if/wenn ... dann").
 - Minimal normalization only for unambiguous units, times, or numbers.
 - Never invent missing devices, rooms, people, or details.
