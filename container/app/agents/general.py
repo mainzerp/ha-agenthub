@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
@@ -16,6 +17,8 @@ from app.agents.base import (
     wrap_untrusted_data,
 )
 from app.agents.decorator import agent
+from app.agents.preference_tool import PreferenceTool
+from app.agents.preferences import PreferenceTurn, current_preferences
 from app.agents.prompt_builder import PromptBuilder
 from app.agents.self_info import SelfInfoProvider
 from app.agents.task_vision import MAX_DESCRIPTION_CHARS as ATTACHMENT_DESCRIPTION_MAX_CHARS
@@ -222,7 +225,45 @@ class GeneralAgent(BaseAgent):
         # the whole block is delimited and every turn is length-bounded.
         return "\n".join([*header, wrap_untrusted_data("\n".join(lines))])
 
+    async def _manage_preferences(self, task: DispatchTask, turn: PreferenceTurn) -> TaskResult:
+        """Use only this person's direct request, with no history, recall, or external tools."""
+        language = task.context.language if task.context else None
+        locale = "de" if (language or "").lower().startswith("de") else "en"
+        feedback = json.loads(await self._load_prompt_async(f"preference_speech_{locale}"))
+        if not turn.owner:
+            return TaskResult(speech=feedback["unknown"])
+        prompt = PromptBuilder.build(await self._load_prompt_async("general_preferences"), language=language)
+        if turn.area_name:
+            prompt += "\nCurrent room:\n" + wrap_untrusted_data(sanitize_untrusted_text(turn.area_name, 64))
+        tool = PreferenceTool(turn)
+        messages = [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": self._wrap_user_input(sanitize_untrusted_text(turn.request, max_chars=0))},
+        ]
+        try:
+            response = await call_llm_with_mcp_tools(
+                self,
+                messages,
+                [],
+                None,
+                span_collector=task.span_collector,
+                include_tool_payload_metadata=False,
+                local_tools=[tool.as_local_tool()],
+            )
+        except Exception:
+            # A failed second LLM round must not hide an already committed change.
+            if not tool.confirmed:
+                raise
+            response = ""
+        # Never pass through a model's unverified success message.
+        if not tool.confirmed or not response or not response.strip():
+            response = feedback[tool.outcome]
+        return TaskResult(speech=response)
+
     async def handle_task(self, task: DispatchTask) -> TaskResult:
+        turn = current_preferences()
+        if turn and turn.manage:
+            return await self._manage_preferences(task, turn)
         span_collector = task.span_collector
         messages, llm_kwargs = await self._build_messages(task)
 
@@ -263,6 +304,13 @@ class GeneralAgent(BaseAgent):
         yielded; only a failure before the first token produces the canned
         error speech (mirroring the base-class default wrapper).
         """
+        turn = current_preferences()
+        if turn and turn.manage:
+            # Hold back speculative speech until the operation has a verified result.
+            result = await self._manage_preferences(task, turn)
+            yield {"token": result.speech, "done": False, "conversation_id": task.conversation_id}
+            yield {"token": "", "done": True, "conversation_id": task.conversation_id}
+            return
         span_collector = task.span_collector
         messages, llm_kwargs = await self._build_messages(task)
 

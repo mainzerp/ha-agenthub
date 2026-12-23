@@ -271,16 +271,22 @@ class TestMemoryPersonalization:
         memory_span = next(s for s in collector.get_spans() if s["span_name"] == "memory_retrieval")
         assert memory_span["metadata"]["identity_source"] == "voice"
 
-    async def test_request_user_searches_without_waiting_for_speaker(self, speaker_service):
+    async def test_pending_speaker_isolates_memory_even_with_a_request_user(self, speaker_service):
         run = await self._run(
-            speaker_service, user_id="ha-owner", conversation_id="conv-m2", resolve_after=0.0, wait_ms=2000
+            speaker_service, user_id="ha-owner", conversation_id="conv-pending", resolve_after=0.0, wait_ms=2000
         )
+        # Once the early identity budget expires, even a shared request account
+        # cannot enable recall or indexing. Audit attribution is unchanged.
+        run["service"].search.assert_not_awaited()
+        run["service"].index_turn.assert_not_awaited()
+        assert run["repo"].insert.call_args.kwargs["user_id"] == "ha-owner"
+        assert run["dispatched"].context.memory_context is None
 
+    async def test_request_user_searches_without_waiting_for_speaker(self, speaker_service):
+        run = await self._run(speaker_service, user_id="ha-owner", conversation_id="conv-m2", wait_ms=2000)
         elapsed, searched_user = run["search_calls"][0]
         assert searched_user == "ha-owner"
-        # The speaker entry stays pending for the whole 2 s budget; the
-        # search must not have waited for it (bound leaves room for cold-start
-        # overhead on the first turn in the process).
+        # With no speaker lookup pending, the request account is immediately usable.
         assert elapsed < 1.0
         assert run["service"].index_turn.await_args.kwargs["user_id"] == "ha-owner"
         assert run["repo"].insert.call_args.kwargs["user_id"] == "ha-owner"

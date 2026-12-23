@@ -62,6 +62,7 @@ from app.agents.personalization import (
     requester_identity,
     speaker_profile_id,
 )
+from app.agents.preferences import bind_preferences, current_preferences, prepare_preferences
 from app.agents.prompt_builder import contains_no_content_sentinel
 from app.agents.sanitize import strip_markdown, strip_markdown_markers, strip_parenthetical_asides
 from app.agents.speaker_topics import SpeakerTopics, classification_topic
@@ -1540,6 +1541,7 @@ class OrchestratorAgent(BaseAgent):
                 early_exit={"_exit_type": "approval", **approval_exit},
             )
 
+        await bind_preferences(task.context, scoped_lookup)
         cache_language = await self._explicit_cache_language(context_language)
         # Follow-up signal: while a clarifying question is pending, the
         # answer turn must not be served from the action cache -- it has to
@@ -1796,6 +1798,11 @@ class OrchestratorAgent(BaseAgent):
         except BaseException:
             await _cancel_requester_lookup(requester_lookup)
             raise
+        await prepare_preferences(
+            classifications,
+            user_text,
+            live=pre_classified is None and routing_skip is None and not routing_cached,
+        )
         self._drop_stale_followup_context(task, conversation_id, classifications)
 
         logger.debug(
@@ -2132,37 +2139,37 @@ class OrchestratorAgent(BaseAgent):
             ret_span["metadata"]["cache_stored_action"] = cache_stored_action
             ret_span["metadata"]["cache_stored_response"] = cache_stored_response
             ret_span["metadata"]["cache_stored_routing"] = cache_stored_routing
-        # Only the agent's original answer is portable. Mediation can add personal reminders.
-        self._speaker_topics.record(
-            task.context,
-            user_text,
-            original_speech,
-            conversation_id=conversation_id,
-            agent_id=routed_to,
-            action=action_executed,
-            complete=bool(
-                len(classifications) == 1
-                and target_agent == routed_to
-                and confidence != 0
-                and not (has_error or canned_code or followup_question)
-            ),
-        )
-        # ENTITY_RES_REDESIGN Phase 6: remember the acted-on entity (success
-        # path only) as an anaphora recency hint for later turns. Background
-        # turns are dropped inside ``ConversationManager.store_turn``.
-        resolved_entities = await extract_resolved_entities(action_executed, getattr(self, "_entity_index", None))
-        await self._store_turn(
-            conversation_id,
-            user_text,
-            speech,
-            agent_id=routed_to,
-            resolved_entities=resolved_entities,
-            user_id=task.context.user_id if task.context else None,
-            language=language,
-            source=source,
-            memory_user_id=personalization_user_id(task.context)[0],
-            speaker_profile_id=speaker_profile_id(task.context),
-        )
+        # Never copy preference management into passive recall or cross-room topics.
+        preferences = current_preferences()
+        if not (preferences and preferences.manage):
+            # Only the agent's original answer is portable. Mediation can add personal reminders.
+            self._speaker_topics.record(
+                task.context,
+                user_text,
+                original_speech,
+                conversation_id=conversation_id,
+                agent_id=routed_to,
+                action=action_executed,
+                complete=bool(
+                    len(classifications) == 1
+                    and target_agent == routed_to
+                    and confidence != 0
+                    and not (has_error or canned_code or followup_question)
+                ),
+            )
+            resolved_entities = await extract_resolved_entities(action_executed, getattr(self, "_entity_index", None))
+            await self._store_turn(
+                conversation_id,
+                user_text,
+                speech,
+                agent_id=routed_to,
+                resolved_entities=resolved_entities,
+                user_id=task.context.user_id if task.context else None,
+                language=language,
+                source=source,
+                memory_user_id=personalization_user_id(task.context)[0],
+                speaker_profile_id=speaker_profile_id(task.context),
+            )
         if span_collector:
             await self._create_trace(
                 span_collector,

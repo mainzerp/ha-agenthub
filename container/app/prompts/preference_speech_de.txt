@@ -1,0 +1,9 @@
+{
+  "unknown": "Ich kann dich nicht eindeutig zuordnen. Deshalb habe ich keinen Zugriff auf deine persönlichen Vorlieben.",
+  "clarify": "Welche Vorliebe für Musik oder Licht meinst du? Nenne bitte eine einzelne Vorliebe und bei Bedarf den Raum dazu.",
+  "unavailable": "Ich kann gerade nicht auf deine Vorlieben zugreifen. Bitte versuche es später noch einmal.",
+  "not_found": "Diese Vorliebe habe ich nicht gefunden.",
+  "saved": "Ich habe mir deine Vorliebe gemerkt.",
+  "removed": "Ich habe diese Vorliebe gelöscht.",
+  "listed": "Ich konnte deine Vorlieben nicht zusammenfassen. Bitte frag noch einmal."
+}

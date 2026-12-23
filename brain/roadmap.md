@@ -35,15 +35,10 @@ Live pipeline in board format — headings are columns, cards are
   re-ratify the directive or move the code back. Verify: prime-directives.md
   and architecture.md describe the same path.
 - User and agent memory · priority: P2 · area: memory
-  Outcome: persistent user profiles with a memory tool (save/retrieve/update),
-  limits/eviction, optional dashboard UI. Gap audit 2026-10-16: only passive
-  session-turn similarity recall, general agent only; no explicit
-  save/recall/forget tool, no delete method in the memory repository, no
-  retention/eviction, no dashboard page. Treat memory writes as untrusted
-  input (memory-poisoning risk). Next step: design a per-person `user_facts`
-  store + local tool for the general agent, per-user cap with age eviction
-  (session-memory lessons in Athenaeum `ha-agenthub` topic). Verify: memory
-  persists across conversations and is controllable per user.
+  MEM-06 covers explicit playback and lighting defaults. General facts and
+  a dashboard editor remain open. Next step: define which facts users can
+  save, inspect and forget, how to limit retention and how to keep stored
+  text out of instructions. Verify per-user control across conversations.
 - Evaluate Haru-4B full-duplex voice once HA supports bidirectional audio · priority: P3 · area: voice
   Outcome: a decision whether a full-duplex speech model can replace the
   STT -> LLM -> TTS chain for voice turns. Blocked: Home Assistant has no
@@ -165,6 +160,11 @@ Live pipeline in board format — headings are columns, cards are
   artwork, track changes and return to the music page after a question on
   the playing Show. Check the actual target in the trace if they differ.
 - Satellites 7/7 — Satellite dashboard and user memory · priority: P1 · area: dashboard
+  MEM-06 adds [personal lighting and playback defaults](../docs/user-guide.md#personal-lighting-and-playback-defaults).
+  From `container`, run `python -m pytest tests/test_preference_scope.py tests/test_voice_orchestrator.py -q`.
+  Hardware check pending. As a linked speaker, save a station and a kitchen
+  player, then request radio without a target. Check a named override, a
+  second Show, another user, an unknown guest and deletion after restart.
   MEM-05 isolates [conversation history](../docs/architecture.md#conversation-history-scope)
   by account and speaker. From `container`, run
   `python -m pytest tests/test_conversation_identity.py tests/test_conversation_identity_pipeline.py tests/test_memory_identity_scope.py -q`.

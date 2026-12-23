@@ -59,6 +59,7 @@ from app.agents.base import (
 )
 from app.agents.decorator import agent
 from app.agents.playback_defaults import music_player_mirrors, request_playback, satellite_playback_defaults
+from app.agents.preference_hints import preference_hints, preferred_player_ids
 from app.analytics.tracer import _optional_span
 from app.entity.tokens import FuzzyTokenMatcher, entry_field_tokens, normalize_tokenize, token_in_query
 from app.entity.visibility import filter_visible_results
@@ -674,8 +675,10 @@ class ActionableAgent(BaseAgent):
         ranked = [pair for pair in scored if any(pair[1]) or _in_satellite_area(pair[0])]
         ranked.sort(key=_sort_key)
         recalled = ranked[:_KEYWORD_RECALL_TOP_N]
-        if playback or agent_id == "music-agent":
-            keep = set(playback.local_candidates) if playback else set()
+        if agent_id in {"music-agent", "media-agent"}:
+            keep = preferred_player_ids([entry for entry, _ in scored])
+            if playback:
+                keep.update(playback.local_candidates)
             if agent_id == "music-agent":
                 # Floor and room group names need not occur in any player's name or area tokens.
                 keep.update(music.areas)
@@ -908,6 +911,10 @@ class ActionableAgent(BaseAgent):
         if playback:
             lines.append(await self._load_prompt_async("satellite_playback"))
             lines.append("Voice volume: separate" if playback.separate_volume else "Voice volume: shared")
+        hints = preference_hints(self.agent_card.agent_id, [entry for entry, _ in recalled])
+        if hints:
+            lines.append(await self._load_prompt_async("preference_hints"))
+            lines.append(hints)
         return "\n".join(lines), recalled
 
     def _build_last_entities_context(self, task: DispatchTask) -> str | None:

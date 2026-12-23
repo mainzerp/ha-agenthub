@@ -4,6 +4,16 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-23 — Keep personal defaults separate from session memory
+
+A shared satellite account cannot distinguish household members. Bind explicit
+playback and lighting preferences to a linked speaker or mapped chat account.
+Use a bounded local store and one isolated tool operation per explicit request.
+The LLM decides intent and fills missing action details from applicable defaults.
+Keep ordinary cache hits and re-evaluate only actions in a personalized domain
+so that one user's settings cannot determine another user's device command.
+See [Personal defaults](../docs/architecture.md#personal-defaults).
+
 ## 2026-12-23 — Count down satellite timers in the dashboard
 
 A timer check reads several Home Assistant entities. Keep the one-second clock

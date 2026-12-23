@@ -253,6 +253,7 @@ class CacheManager:
         execute_cached_action,
         span_collector=None,
         check_agent: Callable[[str], Awaitable[bool]] | None = None,
+        requires_live_resolution: Callable[[str], Awaitable[bool]] | None = None,
     ) -> ActionReplayOutcome | ActionReplayRejected | None:
         """Attempt to replay a cached action after current-turn validation.
 
@@ -374,6 +375,13 @@ class CacheManager:
                 reason=reject_reason,
                 details={"entity_id": rejected_entity_ids[0]},
                 allow_routing_skip=True,
+            )
+
+        if requires_live_resolution and await requires_live_resolution(cached_agent_id):
+            # This entry is still valid for other users. Re-resolve the action for this turn only.
+            track_cache_event_background(tier="action", hit_type="miss")
+            return ActionReplayRejected(
+                entry_id=entry_id, reason="personal_defaults", details={}, allow_routing_skip=True
             )
 
         # The ha_action span wraps the ACTUAL replay REST call here (it used

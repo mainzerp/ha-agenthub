@@ -312,7 +312,11 @@ class ConversationManager:
         # so every store_turn call site is covered. Fully guarded -- a memory
         # failure must never surface into the request path.
         identity = current_identity()
-        if conversation_row_id and not (identity and identity.isolated_turn):
+        # A personalized response may contain a private default. Keep its local
+        # history for follow-ups, but never embed it for global semantic recall.
+        preferences = identity.preferences if identity else None
+        private = preferences and (preferences.manage or preferences.personalized)
+        if conversation_row_id and not (private or (identity and identity.isolated_turn)):
             try:
                 memory = get_memory_service()
                 if memory is not None and await memory.is_enabled():

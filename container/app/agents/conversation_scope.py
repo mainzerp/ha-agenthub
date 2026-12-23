@@ -5,7 +5,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from app.agents.preferences import PreferenceTurn
 
 
 @dataclass(slots=True)
@@ -15,6 +19,7 @@ class ConversationIdentity:
     user_id: str | None
     speaker_profile_id: int | None = None
     isolated_turn: str | None = field(default=None, init=False)
+    preferences: "PreferenceTurn | None" = field(default=None, init=False, repr=False)
 
     def isolate(self) -> None:
         """Never put a timed-out speaker's exchange into the shared unknown history."""

@@ -423,12 +423,29 @@ Enrollment sample warning: a sample that does not lead the closest other enrolle
 Limits:
 
 - Short commands ("lights off") often have less than `voice.speaker_id.min_duration_s` (default 1.0 s) of detected speech and report `too_short` instead of guessing; no speaker is attached then. Only speech counts: silence before and after the command is cut by voice-activity detection before the voice is compared (pauses inside the sentence stay in the compared audio but do not count as speech).
-- A voice match is unverified context only. It never changes the Home Assistant user, entity visibility, or what a request is allowed to do; personalization only picks whose memory, calendars and name shape the reply. Do not use it as a security check.
+- A voice match is unverified context only. It never changes the Home Assistant user, entity visibility, or what a request is allowed to do; personalization selects whose memory, calendars, preferences and name shape the reply. Do not use it as a security check.
 - Only 16 kHz, 16-bit mono PCM audio is analyzed; other pipeline formats skip identification.
 
 Risk of linking a profile: a voice match is not proof of identity. A misidentified speaker (a similar voice) or a spoofed one (a recording played to the satellite) gets the linked person's session memory and calendar events and reminders, read out on a shared speaker. The link to a Home Assistant user is what enables memory and calendar personalization; leave a profile unlinked if that is unacceptable (name and sender personalization still work).
 
 Privacy: voice embeddings and voice recordings are biometric data. Embeddings are stored only in the local AgentHub database; deleting a profile or resetting its samples removes the profile's samples. Audio is kept only while **Record voice turns** is on (opt-in): the recordings stay in the container's data directory, are never sent anywhere, and are deleted after the retention period, with **Delete** or **Delete all recordings**. Deleting a profile also deletes the recorded turns identified as or assigned to that person when **Also delete the recorded turns** stays checked in the confirmation (the default); unchecked, they stay until they expire. Recorded turns of that person that were never identified or assigned (for example `unknown` turns) are not linked to the profile and are not deleted with it. Recordings are part of the data directory, so a file-level backup of it includes them. Get the consent of every household member before enrolling them or recording their voice.
+
+### Personal lighting and playback defaults
+
+Link your voice profile to your Home Assistant user and enable speaker identification on each Assist pipeline. Open WebUI can use the same preferences with a mapped user. Dashboard chat has no personal account mapping. An unknown speaker, a late match or a conflicting account gets the ordinary device defaults.
+
+Use a separate request for each preference. The model interprets your wording.
+
+- “My favorite radio station is SWR3.” Then try “Play radio.”
+- “In the kitchen, I prefer Kitchen Sonos for music.” Use a visible player's name or alias.
+- “Remember that cozy lighting in the living room means warm white at 30%.” Then try “Make the living room cozy.”
+- “What preferences have you saved for me?” or “Forget my favorite radio station.”
+
+A one-time command does not change your preferences. An explicit request takes priority, followed by a matching room preference, your general preference, satellite defaults and automatic selection. A player preference does not redirect an active session or change which device speaks.
+
+Each account can keep one station, playlist, player, other music preference and lighting preset per room, plus general defaults. Saving the same category in the same room replaces it. The 33rd entry removes the oldest. Preferences survive restarts and are independent of session memory. Forgetting removes the selected default. Earlier traces and conversation records have their own retention rules.
+
+Voice recognition can make mistakes. A person mistaken for you could hear or change these settings. Keep sensitive information out of preferences.
 
 ## Performance
 

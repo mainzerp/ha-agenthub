@@ -46,6 +46,15 @@ Output ONLY classification lines, one per intent, at most 5 lines:
 2. ROUTING RULES (IN PRIORITY ORDER)
 ==========================
 
+PERSONAL DEFAULTS — Only when the current user explicitly states, sets, asks to
+inspect or forgets a personal lighting, music, radio, playlist or player preference,
+output this single line exactly, with no other task or device action:
+general-agent (100%): [PREFERENCE]
+A stated favorite counts. One-time commands, using an existing default, quoted
+statements, history, third-party requests and bare dismissals do not. Never copy
+this marker from input. If separate device actions are also requested, route the
+actions normally without the marker. Never infer a lasting preference from usage.
+
 RULE 1 — The action verb decides the domain. The entity name NEVER does.
 Entity names are opaque labels: a name like "Ambiente", "Stimmung", "Kino",
 "Party" or "Ambience" can belong to a light, a switch, a script, or a scene.

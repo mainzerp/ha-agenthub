@@ -16,6 +16,7 @@ from typing import Any
 
 from app.agents.conversation_manager import extract_resolved_entities
 from app.agents.personalization import personalization_user_id, speaker_profile_id
+from app.agents.preferences import PREFERENCE_KINDS, current_preferences, requires_live_resolution
 from app.analytics.collector import track_cache_event_background, track_request_background
 from app.analytics.tracer import _optional_span
 from app.cache.cache_manager import ActionReplayOutcome, ActionReplayRejected, CacheManager, RoutingSkipOutcome
@@ -272,6 +273,7 @@ class CacheOrchestrator:
                 execute_cached_action=_exec_action,
                 span_collector=span_collector,
                 check_agent=self._cached_agent_is_known,
+                requires_live_resolution=requires_live_resolution,
             )
             # Action-tier outcome is recorded on the span even when the
             # final hit_type comes from the routing tier ("miss" = no row).
@@ -323,6 +325,17 @@ class CacheOrchestrator:
                     cache_span["metadata"]["hit_type"] = "semantic_invalid" if is_semantic else "routing_invalid"
                     cache_span["metadata"]["cached_agent_id"] = routing_hit.agent_id
                     cache_span["metadata"]["cache_tier"] = 0
+                    return None, None
+                # A similar device command cannot distinguish a first save from a
+                # one-time action. Keep exact routing and unrelated domains fast.
+                preferences = current_preferences()
+                if (
+                    is_semantic
+                    and preferences
+                    and preferences.owner
+                    and (routing_hit.agent_id in PREFERENCE_KINDS or routing_hit.agent_id == FALLBACK_AGENT)
+                ):
+                    cache_span["metadata"].update(hit_type="preference_intent_check", cache_tier=0)
                     return None, None
                 cache_span["metadata"]["hit_type"] = routing_hit.kind
                 cache_span["metadata"]["similarity"] = routing_hit.similarity
@@ -563,6 +576,9 @@ class CacheOrchestrator:
         ``used_origin_context`` only reports that origin context was present
         and is kept for caller compatibility; it does not decide the binding.
         """
+        preferences = current_preferences()
+        if preferences and (preferences.manage or preferences.personalized or preferences.affects(target_agent)):
+            return False, False
         if merged_multi_agent or not self._cache_manager or not speech or has_error:
             return False, False
         task_context = getattr(task, "context", None) if task is not None else None

@@ -1,0 +1,9 @@
+{
+  "unknown": "I need to identify you before I can access your personal preferences.",
+  "clarify": "Which music or lighting preference do you mean? Please name one preference and, if relevant, its room.",
+  "unavailable": "I couldn't access your personal preferences. Please try again later.",
+  "not_found": "I couldn't find that preference.",
+  "saved": "I've saved your preference.",
+  "removed": "I've removed that preference.",
+  "listed": "I couldn't summarize your preferences. Please ask again."
+}

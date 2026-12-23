@@ -376,6 +376,68 @@ class TestOrchestratorSpeakerAttach:
         assert captured[0].context.user_id == "ha-owner"
 
     @pytest.mark.parametrize("streaming", [False, True])
+    @pytest.mark.parametrize("manage", [False, True])
+    async def test_preference_dispatch(self, speaker_service, voice_enabled, streaming, manage, monkeypatch):
+        from app.agents.preferences import current_preferences
+
+        orch, dispatcher = _make_orchestrator()
+        monkeypatch.setattr("app.agents.orchestrator.track_request", AsyncMock())
+        monkeypatch.setattr(
+            "app.agents.orchestrator.SettingsRepository.get_value", AsyncMock(side_effect=lambda k, d=None: d)
+        )
+        if manage:
+            # A near-match from another person's command must not hide a first save.
+            orch._cache_manager.try_routing_skip.return_value = MagicMock(
+                kind="semantic_hit",
+                agent_id="light-agent",
+                entity_ids=[],
+                lookup_ms=None,
+                condensed_task="Make it cozy",
+                similarity=0.97,
+                entry_id="neighbour",
+            )
+        response = "general-agent (100%): [PREFERENCE]" if manage else "light-agent (95%): Make it cozy"
+        monkeypatch.setattr("app.llm.client.complete", AsyncMock(return_value=response))
+        items = [{"kind": "lighting", "room": "kitchen", "value": "warm white at 30%"}]
+        lookup = AsyncMock(return_value=items)
+        monkeypatch.setattr("app.db.repositories.preferences.PreferenceRepository.list_for", lookup)
+        _resolved(speaker_service, "prefs", _IDENTIFIED)
+        raw = "Remember my cozy light in the kitchen is warm white at 30%" if manage else "Make it cozy"
+        task = make_ingress_task(raw, "prefs", TaskContext(source="ha", device_id="left", area_name="Kitchen"))
+        captured = []
+        orch._store_turn = AsyncMock()
+
+        async def dispatch(request):
+            captured.append(current_preferences())
+            return {"speech": "OK"}
+
+        async def stream(request):
+            captured.append(current_preferences())
+            yield {"token": "OK", "done": True}
+
+        dispatcher.dispatch = dispatch
+        dispatcher.dispatch_stream = stream
+        if streaming:
+            chunks = [c async for c in orch.handle_task_stream(task)]
+            assert chunks[-1]["done"]
+        else:
+            await orch.handle_task(task)
+        assert current_preferences() is None
+        assert len(captured) == 1
+        turn = captured[0]
+        assert turn.owner == "ha-anna" and turn.manage == manage
+        assert turn.area_name == "Kitchen"
+        if manage:
+            assert turn.request == raw
+            orch._cache_manager.try_routing_skip.assert_awaited_once()
+            lookup.assert_not_awaited()
+            orch._store_turn.assert_not_awaited()
+        else:
+            assert turn.items == items
+            lookup.assert_awaited_once_with("ha-anna")
+        orch._cache_manager.store_routing.assert_not_called()
+
+    @pytest.mark.parametrize("streaming", [False, True])
     @pytest.mark.parametrize(
         ("device", "first_user", "second_user"),
         [("right", None, None), ("left", "one", "one"), ("left", "one", "two"), ("left", "one", None)],

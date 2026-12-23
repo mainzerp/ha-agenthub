@@ -52,6 +52,17 @@ SATELLITE_PROFILES_DDL = """
     )
 """
 
+USER_PREFERENCES_DDL = """
+    CREATE TABLE IF NOT EXISTS user_preferences (
+        id INTEGER PRIMARY KEY,
+        owner TEXT NOT NULL CHECK (trim(owner) <> ''),
+        kind TEXT NOT NULL,
+        room TEXT NOT NULL,
+        value TEXT NOT NULL,
+        UNIQUE (owner, kind, room)
+    )
+"""
+
 
 async def _create_tables(db: aiosqlite.Connection) -> None:
     """Create all tables if they do not exist."""
@@ -466,3 +477,4 @@ async def _create_tables(db: aiosqlite.Connection) -> None:
     """)
     await db.execute(VOICE_TURNS_DDL)
     await db.execute(SATELLITE_PROFILES_DDL)
+    await db.execute(USER_PREFERENCES_DDL)
