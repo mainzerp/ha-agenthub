@@ -13,15 +13,20 @@ llm:
   agents:
     orchestrator: |
       general-agent (95%): draft the outgoing message
-      send-agent (95%): send to Laura Phone|||CONTENT|||This message contains the special separator.
+      send-agent (95%): send to Laura Phone
     general-agent: |
-      This message contains the special separator.
-    send-agent: |
-      This message contains the special separator.
+      This message contains the special separator |||CONTENT||| inside it.
+    send-agent:
+      - '{"scope":"mapping","include":[],"exclude":[]}'
+      # Empty formatting reply preserves the parsed body for the assertion below.
+      - ""
 request:
-  text: "send a message to Laura phone"
+  text: "Send Laura Phone this message: This message contains the special separator |||CONTENT||| inside it."
 expected:
   routed_agent: general-agent, send-agent
   service_calls:
-    - {domain: notify, service: mobile_app_laura}
+    - domain: notify
+      service: mobile_app_laura
+      service_data:
+        message: "This message contains the special separator |||CONTENT||| inside it."
   speech_contains: ["sent"]

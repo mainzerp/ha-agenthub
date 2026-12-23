@@ -1,12 +1,36 @@
 # Version
 
-**Current Version:** 3.20.1
+**Current Version:** 3.21.0
 
 ## Recent Changes
 
-(tracking changes since 3.20.1)
+(tracking changes since 3.21.0)
 
 ## Version History
+
+### 3.21.0 (MINOR) -- multiroom voice, Music Assistant and personal memory
+
+**Upgrade**
+
+Back up the full `/data` volume before starting the new container. The database migrates automatically from schema 59 to 64. Update the Home Assistant integration through HACS as well to receive the bridge changes. Review `memory.scope` on shared installations. Existing global memory settings remain global.
+
+**Voice and conversations**
+
+- The Home Assistant bridge separates simultaneous requests by conversation, device and user. AgentHub reuses registry and satellite lookups, streams replies earlier and avoids repeating the request in filler speech (327d6c3, 154bd0f, 5396355).
+- Satellite profiles expose device capabilities, current playback, linked players and preferred players. The dashboard shows device links and idle remote Music Assistant connections (72d744d, 8a7cc43, 65a64c3, 233d7e5).
+- Conversations keep separate local histories. A recognized speaker can continue a topic across multiple rooms within five minutes when the destination has no active conversation or pending question. The model adjusts spoken detail to the request (7cffff4, b01c46e, 7b637c5, c6e0d49).
+- Personal lighting and playback defaults, personal facts and shared household facts can be managed from the dashboard. Private records require a mapped dashboard identity (162789c, fa93e74).
+
+**Playback, timers and diagnostics**
+
+- Transfer an active Music Assistant queue, group players across rooms, select playback by floor or area label and ask for the current song or artist. The dashboard includes multiroom diagnostics (e91eeda, 3247053, 0639fbf, c26aa94, 73ec016).
+- Manage native satellite timers across rooms and see live countdowns, target traces and diagnostics. Announcements can target selected rooms and Assist satellites. Intercom remains device-managed (5d97de2, a8ccb23, c128e93, 5fe73ba, a7a6c00).
+- View per-satellite processing percentiles and on-demand Assist pipeline timings. Latency uses the reported end of speech when available (1edd942, 0336681, 2eb862c).
+- Weather replies can carry device-specific visual data. Display rendering still requires a compatible adapter (a0e4f5d).
+
+**Dependencies**
+
+- Update the Python base image, LiteLLM, RapidFuzz, OpenTelemetry API, pytest, uv, CodeQL and the release action (6580a7f, #245, #246, #247, #248, #250, #251, #252, #253). Refresh the Linux lock for both architectures, require patched filelock and transformers versions and remove the unused Pillow runtime dependency.
 
 ### 3.20.1 (PATCH) -- dependency refresh and a lint fix
 
