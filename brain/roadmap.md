@@ -51,6 +51,13 @@ Live pipeline in board format — headings are columns, cards are
 
 ## In Progress
 
+- Voice follow-ups after 3.21.0 · priority: P0 · area: voice
+  Resolve single-day forecasts in home time, bound optional calendar reminder
+  generation, verify cover motion sooner and preserve explicit AI task length
+  constraints. Check the original live cases again after deployment. Compare
+  speaker scores and margins on repeated known-voice requests before considering
+  threshold changes. Preserve request order and cache behavior.
+
 - User and agent memory · priority: P2 · area: memory
   Review, correct and delete MEM-04 facts and MEM-06 playback and lighting
   preferences at `/dashboard/memory`. Check with a dedicated mapped login and

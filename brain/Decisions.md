@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-24 — Keep enabled calendar reminders and bound phrasing time
+
+The owner wants all configured reminders, including shared all-day events.
+A short wording request exhausted its token allowance and delayed a voice
+reply while the client waited to retry. Give the existing call more output
+room and fall back to the existing reminder text before that retry. Keep
+reminder selection and the order of the voice pipeline unchanged.
+
 ## 2026-12-23 — Carry the resolved question across room changes
 
 A brief follow-up and its answer can both omit the original subject. For a

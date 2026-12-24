@@ -121,6 +121,9 @@ async def test_identical_commands_reach_both_lights_through_real_dispatch(app, m
     # Keep short-utterance language detection from spawning a localization call
     # that would join the classifier barrier instead of the other Show.
     monkeypatch.setattr("app.agents.orchestrator.detect_user_language", lambda *_: scenario.language)
+    # Contention binds the visibility lock to this test's event loop. Keep it
+    # shared by both requests and separate from earlier and later test loops.
+    monkeypatch.setattr("app.entity.visibility._rules_cache_lock", asyncio.Lock())
     both_classifying = asyncio.Barrier(2)
 
     async def complete(agent_id, messages, **kwargs):

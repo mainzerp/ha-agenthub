@@ -148,6 +148,97 @@ class TestCallServiceWithVerification:
         assert result["verified"] is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("service", "target", "motion", "opposite", "previous"),
+        [
+            ("open_cover", "open", "opening", "closing", "closed"),
+            ("close_cover", "closed", "closing", "opening", "open"),
+        ],
+    )
+    async def test_cover_direction_wakes_waiter_without_claiming_completion(
+        self, service, target, motion, opposite, previous
+    ):
+        from app.ha_client.rest import HARestClient
+        from app.ha_client.websocket import HAWebSocketClient
+
+        client = HARestClient()
+        ws = HAWebSocketClient()
+        ws.is_connected = MagicMock(return_value=True)
+        client.set_state_observer(ws)
+        client.get_state = AsyncMock(return_value={"state": previous})
+
+        async def send(*args):
+            for state in (opposite, motion):
+                ws._dispatch_state_waiters({"data": {"entity_id": "cover.shade", "new_state": {"state": state}}})
+            return [{"entity_id": "cover.shade", "state": previous}]
+
+        client.call_service = AsyncMock(side_effect=send)
+        result = await call_service_with_verification(
+            client,
+            "cover",
+            service,
+            "cover.shade",
+            expected_state=target,
+            previous_state=previous,
+            device_class="shade",
+            device_class_known=True,
+            ws_timeout=0,
+            poll_max=0,
+        )
+        client.call_service.assert_awaited_once()
+        client.get_state.assert_not_awaited()
+        assert result["observed_state"] == motion
+        assert result["outcome"] == "in_progress"
+        assert result["verified"] is False
+        assert result["success"] is True
+        assert not ws._state_waiters
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("states", "outcome"),
+        [(["opening"], "in_progress"), (["closing", "open"], "reached"), (["closed", "opening"], "in_progress")],
+    )
+    async def test_cover_poll_stops_only_on_matching_progress_or_target(self, states, outcome):
+        from app.ha_client.rest import HARestClient
+
+        client = HARestClient()
+        client.call_service = AsyncMock(return_value=[])
+        client.get_state = AsyncMock(side_effect=[{"state": state} for state in states])
+        result = await call_service_with_verification(
+            client,
+            "cover",
+            "open_cover",
+            "cover.shade",
+            expected_state="open",
+            previous_state="closed",
+            device_class="shade",
+            device_class_known=True,
+            poll_interval=0,
+            poll_max=1,
+        )
+        assert client.get_state.await_count == len(states)
+        assert result["observed_state"] == states[-1]
+        assert result["outcome"] == outcome
+        assert result["verified"] is (outcome == "reached")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("state", "outcome"), [("open", "reached"), ("jammed", "mismatch")])
+    async def test_cover_motion_does_not_replace_rest_target_or_fault(self, state, outcome):
+        client = _make_ha_client(call_result=[{"entity_id": "cover.shade", "state": state}], observed_state="opening")
+        result = await call_service_with_verification(
+            client,
+            "cover",
+            "open_cover",
+            "cover.shade",
+            expected_state="open",
+            previous_state=state,
+            device_class="shade",
+            device_class_known=True,
+        )
+        assert result["observed_state"] == state
+        assert result["outcome"] == outcome
+
+    @pytest.mark.asyncio
     async def test_empty_rest_no_observer_returns_unverified(self):
         client = _make_ha_client(call_result=[], observed_state=None)
         result = await call_service_with_verification(

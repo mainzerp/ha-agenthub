@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -212,6 +214,37 @@ class TestInjectReminders:
         assert "Holiday" in result
         mock_mark.assert_awaited_once()
         assert mock_mark.await_args.args[3] == 1440
+
+    async def test_calendar_sentence_uses_a_bounded_non_reasoning_call(self):
+        llm = AsyncMock(return_value="Holiday is tomorrow.")
+        injector = CalendarReminderInjector(AsyncMock(), None, llm_call=llm)
+        now = datetime.now(UTC)
+        started = time.monotonic()
+        result = await injector._generate_reminder_text("Holiday", 1440, now + timedelta(days=1), "en", now, True)
+        assert result == "Holiday is tomorrow."
+        llm.assert_awaited_once()
+        options = llm.await_args.kwargs
+        assert options["max_tokens"] == 256
+        assert options["reasoning_effort"] == "none"
+        assert options["retry_on_timeout"] is False
+        assert started < options["deadline"] <= time.monotonic() + 0.8
+
+    async def test_slow_phrasing_keeps_the_all_day_reminder_and_marks_it_once(self):
+        async def stalled(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        llm = AsyncMock(side_effect=stalled)
+        ha_client = AsyncMock()
+        tomorrow = (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
+        ha_client.get_calendar_events.return_value = [{"summary": "Holiday", "start": tomorrow, "uid": "event"}]
+        injector = CalendarReminderInjector(ha_client, None, llm_call=llm)
+        with ExitStack() as stack:
+            mark = _patch_common(stack, offsets="[1440]")
+            stack.enter_context(patch("app.agents.calendar_injector._REMINDER_LLM_BUDGET_S", 0.01))
+            result = await asyncio.wait_for(injector.inject_reminders("hello"), timeout=2)
+        assert result and "Holiday" in result and "tomorrow" in result
+        llm.assert_awaited_once()
+        mark.assert_awaited_once_with("event", "calendar.work", 42, 1440)
 
     async def test_internal_failure_never_raises(self):
         ha_client = AsyncMock()

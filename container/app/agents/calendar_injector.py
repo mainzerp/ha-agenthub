@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -29,6 +30,9 @@ from app.security.sanitization import wrap_user_input
 logger = logging.getLogger(__name__)
 
 _DEFAULT_OFFSETS = [15, 60, 1440]
+
+# Keep optional phrasing below the LLM client's one-second empty-response retry.
+_REMINDER_LLM_BUDGET_S = 0.8
 
 # All-day events have no meaningful minute-scale lead time: only offsets of
 # at least one day apply to them.
@@ -381,11 +385,15 @@ class CalendarReminderInjector:
                 {"role": "user", "content": user_content},
             ]
 
-            result = await self._llm_call(
-                messages,
-                temperature=0.5,
-                max_tokens=128,
-            )
+            async with asyncio.timeout(_REMINDER_LLM_BUDGET_S):
+                result = await self._llm_call(
+                    messages,
+                    temperature=0.5,
+                    max_tokens=256,
+                    reasoning_effort="none",
+                    deadline=time.monotonic() + _REMINDER_LLM_BUDGET_S,
+                    retry_on_timeout=False,
+                )
             text = result.strip() if result else ""
             # Remove quotes if present
             text = text.strip('"').strip("'")

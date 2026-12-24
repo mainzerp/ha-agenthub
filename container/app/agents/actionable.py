@@ -13,6 +13,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -53,6 +54,7 @@ from app.agents.base import (
     UNTRUSTED_TEXT_MAX_CHARS,
     BaseAgent,
     _render_prompt_template,
+    _weekday_suffix,
     language_code_to_name,
     sanitize_untrusted_text,
     wrap_untrusted_data,
@@ -1990,7 +1992,18 @@ class LightAgent(_ConfigurableDomainAgent):
     db_gated=True,
 )
 class ClimateAgent(_ConfigurableDomainAgent):
-    pass
+    @staticmethod
+    def _build_time_location_context(context: TaskContext | None, *, include_speaker: bool = False) -> str:
+        block = BaseAgent._build_time_location_context(context, include_speaker=include_speaker)
+        if not context or not context.local_time:
+            return block
+        try:
+            today = date.fromisoformat(context.local_time[:10])
+        except ValueError:
+            return block
+        dates = ((today + timedelta(days=offset)).isoformat() for offset in range(8))
+        calendar = ", ".join(day + _weekday_suffix(day) for day in dates)
+        return f"{block}\nLocal calendar from today: {calendar}"
 
 
 @agent(

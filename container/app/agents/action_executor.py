@@ -1006,12 +1006,21 @@ async def call_service_with_verification(
     call_result: Any = None
     observer: dict[str, Any] = {}
     expect_state_fn = getattr(ha_client, "expect_state", None) if wait_for_state else None
-    # The waiter resolves on the target or any accepted state (a plain str
-    # when there is only the target, so the single-target call is unchanged).
+    # A cover may take much longer to travel than the verification window.
+    # Wake on movement in the requested direction, but never include it in
+    # accepted_states: the caller still needs an in-progress result.
+    motion = None
+    if domain == "cover":
+        if service == "open_cover" and expected_state == "open":
+            motion = "opening"
+        elif service == "close_cover" and expected_state == "closed":
+            motion = "closing"
     accepted = accepted_states if expected_state and accepted_states else None
-    waiter_expected: str | frozenset[str] | None = (
-        frozenset({expected_state, *accepted}) if accepted and expected_state else expected_state
-    )
+    waiter_expected: str | frozenset[str] | None = expected_state
+    if expected_state and (accepted or motion):
+        waiter_expected = frozenset({expected_state, *(accepted or ())})
+        if motion:
+            waiter_expected |= {motion}
 
     async def _call_service() -> Any:
         # The double-execution guard (app.ha_client.action_marker) is flagged
@@ -1082,10 +1091,14 @@ async def call_service_with_verification(
         expected_state
         and observed != expected_state
         and observer_state is not None
-        and (observer_state == expected_state or (accepted is not None and observer_state in accepted))
+        and (
+            observer_state == expected_state
+            or (accepted is not None and observer_state in accepted)
+            or (observer_state == motion and observed == previous_state and observed not in FAULT_STATES)
+        )
     ):
-        # The synchronous REST snapshot can catch an intermediate state
-        # ("locking"); the WS waiter saw the target (or accepted) state afterwards.
+        # Prefer a confirmed target over a transitional REST snapshot. Cover
+        # movement can also supersede an unchanged, non-fault pre-call state.
         observed = observer_state
 
     outcome = classify_verification_outcome(

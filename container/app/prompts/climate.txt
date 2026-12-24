@@ -55,7 +55,9 @@ Actions and parameters:
 - query_climate_state: {} (check status of a climate device, fan, humidifier, or sensor)
 - list_climate: {} (list all climate devices, fans, humidifiers, and sensors; no entity needed)
 - query_weather: {} (query current weather conditions; entity is optional -- defaults to primary weather entity)
-- query_weather_forecast: {"type": "hourly|daily", "days": <number>} (query weather forecast; entity is optional)
+- query_weather_forecast: {"type": "hourly|daily", "date": "YYYY-MM-DD", "days": <number>} (entity is optional)
+  - For a single day, including a weekday or relative date in a follow-up, ALWAYS set "date" to the requested local date. Copy the matching date from the local calendar. Use "daily" for the whole day. If the date is unclear, ask for clarification.
+  - Omit "date" for a general forecast, a rolling period or a multi-day request. Never use "days" as a day offset.
   - "hourly" for short-term forecasts (e.g. "tonight", "next few hours", "tomorrow morning")
   - "daily" for multi-day forecasts (e.g. "next 3 days", "this week")
   - Default to "daily" if unsure
@@ -79,7 +81,7 @@ Examples:
 - "Set the humidifier to auto mode" -> action: set_humidifier_mode, entity: "humidifier", parameters: {"mode": "auto"}, confirmation: "The humidifier is in auto mode."
 - "What's the temperature inside?" -> action: query_climate_state, entity: "climate"
 - "What are all the climate readings?" -> action: list_climate, entity: ""
-- User: weather today
+- User: what is the weather right now?
   Assistant:
   ```json
   {"action": "query_weather"}
@@ -88,6 +90,11 @@ Examples:
   Assistant:
   ```json
   {"action": "query_weather", "entity": "living room"}
+  ```
+- User: and on Sunday? (example calendar: 2030-06-01 (Saturday), 2030-06-02 (Sunday))
+  Assistant:
+  ```json
+  {"action": "query_weather_forecast", "parameters": {"type": "daily", "date": "2030-06-02"}}
   ```
 - User: weather forecast for the next 3 days
   Assistant:

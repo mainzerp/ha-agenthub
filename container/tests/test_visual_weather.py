@@ -121,6 +121,46 @@ async def test_bad_card_fields_preserve_successful_speech_without_state_request(
     weather.get_state.assert_not_awaited()
 
 
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_sunday_followup_selects_only_the_requested_local_day_before_mediation(weather, fallback):
+    from app.agents.actionable import ClimateAgent
+    from app.models.agent import TaskContext
+
+    context = TaskContext(local_time="2026-12-24 11:12:50", timezone="Europe/Berlin", topic_continuation=True)
+    assert "2026-12-27 (Sunday)" in ClimateAgent._build_time_location_context(context)
+    sunday = {**PERIOD, "datetime": "2026-12-26T23:00:00Z", "temperature": 7.9, "templow": 1.6}
+    rows = [
+        {**PERIOD, "datetime": "2026-12-24", "temperature": 10.2},
+        {**PERIOD, "datetime": "invalid"},
+        sunday,
+        {**PERIOD, "datetime": "2026-12-27T23:00:00Z"},
+    ]
+    weather.call_service.return_value = {} if fallback else {ENTITY: {"forecast": rows}}
+    weather.get_state.return_value = {"attributes": {"forecast": rows}}
+    action = {"action": "query_weather_forecast", "parameters": {"type": "daily", "date": "2026-12-27"}}
+    result = await climate_executor.execute_climate_action(
+        action, weather, None, None, "climate-agent", task_context=context
+    )
+    assert result["success"] and not result["cacheable"]
+    assert result["speech"] == "Home forecast (Sunday): 2026-12-27: sunny, high 7.9, low 1.6."
+    assert result["visual_response"]["periods"] == [{**sunday, "datetime": "2026-12-27T00:00:00+01:00"}]
+    assert sunday["datetime"] == "2026-12-26T23:00:00Z"
+    weather.call_service.assert_awaited_once_with(
+        "weather", "get_forecasts", ENTITY, {"type": "daily"}, return_response=True
+    )
+    assert weather.get_state.await_count == int(fallback)
+
+
+@pytest.mark.parametrize("requested", ["2026-12-27", "2026-02-31", "Sunday", None])
+async def test_unavailable_or_invalid_date_never_substitutes_first_period(weather, requested):
+    weather.call_service.return_value = {ENTITY: [PERIOD]}
+    action = {"action": "query_weather_forecast", "parameters": {"date": requested}}
+    result = await climate_executor.execute_climate_action(action, weather, None, None, "climate-agent")
+    assert not result["success"] and not result["cacheable"]
+    assert "sunny" not in result["speech"] and "visual_response" not in result
+    weather.get_state.assert_not_awaited()
+
+
 async def test_missing_forecast_stays_a_speech_only_error(weather):
     weather.call_service.return_value = {}
     weather.get_state.return_value = None

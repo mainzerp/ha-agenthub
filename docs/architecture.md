@@ -143,7 +143,7 @@ Domain-agent result rules (`app/agents/actionable.py`, `app/agents/action_execut
 
 - **Verification outcome:** within the verify window (`state_verify.ws_timeout_sec` + `state_verify.poll_max_sec`, about 2.5 s by default) the observed post-call state is classified as:
   - `reached`: the target, or an equivalent terminal state (`off`/`standby`/`docked`/`paused` for an expected `idle`, `standby` for `off`, `docked` for `returning`). Spoken as done. A media `pause` issued while the player was `playing` also accepts `idle` (Alexa players settle there; `playing` stays not reached): the executor passes `accepted_states` to `call_service_with_verification`, and the WS waiter and the poll resolve on the target or any accepted state, so the wait ends early.
-  - `in_progress`: a transitional state (`opening`, `closing`, `locking`, `unlocking`, `arming`, `disarming`, `pending`, `buffering`, `starting`). `success=True`, spoken as in progress.
+  - `in_progress`: a transitional state (`opening`, `closing`, `locking`, `unlocking`, `arming`, `disarming`, `pending`, `buffering`, `starting`). `success=True`, spoken as in progress. For `open_cover` and `close_cover`, a matching direction of travel can end the WebSocket or polling wait early. Movement alone leaves `verified=False`.
   - `mismatch`: a known fault state (`jammed`, `problem`, `error`, `fault`). Also any non-target state that differs from the pre-call `previous_state` (the light, climate, cover, security, media, music and vacuum executors pass the state they read for their no-op check, via `executor_state_check.verification_previous_state`; groups and `unknown`/`unavailable` pre-call states are not compared), e.g. an alarm that moves `disarmed` -> `triggered` after an arm call; or any non-target state with the opt-in `strict=True`. The result is `success=False` with a `StateVerificationError`, so executors report a failure; `failure_speech` names the observed state in plain words ("Sorry, lock failed: Front Door reports jammed.") and never includes exception text.
   - `unverified`: nothing observed, a non-target state that may still be the pre-call state of a device that reports late (Zigbee, cloud), or a plausible intermediate state on the way to the target even when it differs from `previous_state` (`_INTERMEDIATE_STATES_BY_TARGET`: e.g. a vacuum reporting `idle`/`returning` after start, `idle` after return to base, a player reporting `on`/`idle`/`standby` before `playing`, a cover reporting `stopped`, a panel reporting `disarmed` while switching arm modes, or any other HVAC mode during a mode change). `success=True`, but the agent speaks hedged wording ("I sent the command to X, but it has not confirmed the new state yet.") and marks the action `cacheable=False`. The agent collects the outcomes per executor call, so this works without executor changes; the hedge replaces the executor speech, and executors that hedge themselves use the same `unverified_speech`, so the user hears one hedge. Actions without an expected state (toggle, fan speed, volume) keep their intent wording.
 - **Pre-call checks:** the music and light executors read the pre-call state first. An `unavailable` player or light is not called and not awaited: `success=False`, `cacheable=False`, "<name> is unavailable right now." (`executor_state_check.unavailable_result`). A media or music `pause`/`stop` on an `idle`/`off`/`standby` single player (groups run the verified path) still sends the command once, but without a state waiter or poll (`wait_for_state=False`), because polling integrations such as Alexa Media Player report stale `idle`; the result is `success=True`, `noop=True`, `cacheable=False` with "Nothing is playing on <name>.", or the normal failure speech when the call fails. A `pause` on a `paused` player sends nothing ("<name> is already paused.").
@@ -212,8 +212,10 @@ AI-task entity (`ai_task.generate_data`). The trace source is `ai_task`
    `orchestrator.txt`, passed as `stateless_task` to
    `ClassificationEngine.classify`): the message is an automation task that
    expects a text result, to be routed to a device agent only when it asks
-   to act on or read a device, not merely because it mentions one. It is a
-   context line, not a rule table; the LLM still decides. The hint cannot
+   to act on or read a device. The LLM carries explicit output constraints
+   such as count, length, format and tone into the condensed task. The general
+   agent aims for one concise sentence for a single quip unless instructed
+   otherwise. No post-processing truncates a detailed response. The hint cannot
    leak into the routing cache because these turns never read or write it.
    A domain agent that answers with a clarifying question (its result sets
    `voice_followup`, no successful action, not an error) cannot be answered
@@ -643,6 +645,10 @@ the public conversation ID.
 
 ### Visual responses
 
+- For a single forecast day the climate prompt gives the model local dates and
+  weekdays. When the model supplies `parameters.date` (`YYYY-MM-DD`), the
+  executor selects that day in the home timezone before limiting the periods
+  for speech and display. An unavailable day never falls back to another day.
 - A single successful `query_weather_forecast` can carry `visual_response` in
   internal `TaskResult.metadata`. The climate executor projects up to seven
   periods from the same forecast used for speech. `WeatherForecast` contains
@@ -985,6 +991,10 @@ shapes a reply:
 - **Calendar** -- the calendar agent and reminder injection resolve the
   calendar user mapping from it (person entity with that `user_id`), so
   a recognized speaker gets their default calendars and reminders.
+  The optional wording call has an 800 ms budget per reminder. An empty or
+  late result uses the existing fallback text without waiting for the
+  one-second empty-response retry. Eligibility and delivery offsets still
+  apply to all enabled reminders.
   Order for source `ha`: request user, spoken self-identification
   ("this is X"), default user. For source `voice` the spoken
   self-identification wins over the unverified voice match. Calendar

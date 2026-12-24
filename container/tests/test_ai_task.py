@@ -791,9 +791,35 @@ class TestAiTaskOrchestrator:
         ai_prompt = self._classifier_system_prompts(ai_complete)[0]
         api_prompt = self._classifier_system_prompts(api_complete)[0]
         assert STATELESS_TASK_HINT in ai_prompt
+        assert "keep all output constraints" in ai_prompt
+        assert "exact item count" in ai_prompt
         assert STATELESS_TASK_HINT not in api_prompt
         assert "{task_source_hint}" not in ai_prompt
         assert "{task_source_hint}" not in api_prompt
+
+    @pytest.mark.parametrize(
+        ("request_text", "condensed"),
+        [
+            ("Always return only one quip. Mock the TV being on again.", "Write only one sarcastic quip about the TV."),
+            (
+                "Explain TV standby power in detail in two paragraphs.",
+                "Explain TV standby power in two detailed paragraphs.",
+            ),
+        ],
+    )
+    async def test_writing_task_delivers_condensed_constraints_to_general_agent(self, request_text, condensed):
+        from app.agents.general import GeneralAgent
+
+        _, dispatcher = await self._run_with_dispatch_sequence(
+            "ai_task", [{"speech": "Result."}], f"general-agent (95%): {condensed}", request_text
+        )
+        dispatcher.dispatch.assert_awaited_once()
+        task = dispatcher.dispatch.await_args.args[0].params["task"]
+        messages, _ = await GeneralAgent()._build_messages(task)
+        assert condensed in messages[-1]["content"]
+        assert request_text not in messages[-1]["content"]
+        assert "one concise sentence and stop" in messages[0]["content"]
+        assert "asks for detail" in messages[0]["content"]
 
     async def test_domain_clarification_redispatches_once_to_general_agent(self) -> None:
         question = {"speech": "Which TV do you mean?", "voice_followup": True, "action_executed": None}

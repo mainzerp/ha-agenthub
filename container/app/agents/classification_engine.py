@@ -36,7 +36,9 @@ ANSWER_MARKER = "[ANSWER]"
 STATELESS_TASK_HINT = (
     "This message is a task sent by an automation, not typed by a person, and the automation expects a text "
     "result. Route it to a device agent only when the task asks to act on a device or read a device's state, "
-    "not merely because it mentions a device, a room or a media activity as the subject of the text to write."
+    "not merely because it mentions a device, a room or a media activity as the subject of the text to write. "
+    "When condensing a writing task, keep all output constraints in its description, including the exact item count, "
+    "length, format, tone and exclusions. These apply to this result even when stated as a standing instruction."
 )
 
 # Agents a pending question can never be pinned to: pseudo-agents and the

@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.agents.action_executor import (
     _synthesize_direct_entity_metadata,
@@ -14,6 +16,7 @@ from app.agents.action_executor import (
     call_service_with_verification,
     resolve_and_validate_entity,
 )
+from app.agents.base import _weekday_suffix
 from app.agents.executor_state_check import failure_speech, is_redundant_action, verification_previous_state
 from app.analytics.tracer import _optional_span
 from app.entity.deterministic_resolver import resolve_entity_deterministic_first
@@ -941,6 +944,25 @@ async def _query_weather(
         }
 
 
+def _forecast_on_date(forecasts: list[dict], target: date, zone: ZoneInfo | None) -> list[dict]:
+    """Select the HA-local calendar day before applying the shared speech and visual limit."""
+    selected = []
+    for row in forecasts:
+        stamp = row.get("datetime") if isinstance(row, dict) else None
+        if not isinstance(stamp, str):
+            continue
+        try:
+            local = datetime.fromisoformat(stamp)
+            if zone is not None and local.tzinfo is not None:
+                local = local.astimezone(zone)
+                stamp = local.isoformat()
+        except (ValueError, OverflowError):
+            continue
+        if local.date() == target:
+            selected.append({**row, "datetime": stamp})
+    return selected
+
+
 def _forecast_result(
     entity_id: str,
     friendly_name: str,
@@ -948,13 +970,29 @@ def _forecast_result(
     forecasts: list[dict],
     attributes: dict,
     resolution_metadata: dict,
+    *,
+    target_date: date | None = None,
+    zone: ZoneInfo | None = None,
 ) -> dict:
     """Use the same HA readings for speech and display without fetching missing units."""
+    weekday = ""
+    if target_date is not None:
+        forecasts = _forecast_on_date(forecasts, target_date, zone)
+        weekday = _weekday_suffix(target_date.isoformat())
+        if not forecasts:
+            return {
+                "success": False,
+                "entity_id": entity_id,
+                "new_state": None,
+                "speech": f"Forecast data not available for {target_date}{weekday}.",
+                "cacheable": False,
+                "metadata": resolution_metadata,
+            }
     result = {
         "success": True,
         "entity_id": entity_id,
         "new_state": None,
-        "speech": f"{friendly_name} forecast: {_format_weather_forecast(forecasts)}",
+        "speech": f"{friendly_name} forecast{weekday}: {_format_weather_forecast(forecasts)}",
         "cacheable": False,
         "metadata": resolution_metadata,
     }
@@ -989,6 +1027,7 @@ async def _query_weather_forecast(
     parameters: dict[str, Any] | None = None,
     preferred_area_id: str | None = None,
     action: dict | None = None,
+    task_context: TaskContext | None = None,
 ) -> dict:
     entity_id_direct = await _validate_direct_entity_id(
         action.get("entity_id") if action else None,
@@ -1023,6 +1062,37 @@ async def _query_weather_forecast(
             "metadata": resolution_metadata,
         }
     forecast_type = (parameters or {}).get("type", "daily")
+    target_date = None
+    zone = None
+    if parameters and "date" in parameters:
+        try:
+            target_date = date.fromisoformat(parameters["date"])
+            if target_date.isoformat() != parameters["date"]:
+                raise ValueError("Expected an ISO calendar date")
+            if task_context and task_context.timezone:
+                zone = await asyncio.to_thread(ZoneInfo, task_context.timezone)
+        except (TypeError, ValueError, ZoneInfoNotFoundError):
+            return {
+                "success": False,
+                "entity_id": entity_id,
+                "new_state": None,
+                "speech": "I could not determine the requested local forecast date.",
+                "cacheable": False,
+                "metadata": resolution_metadata,
+            }
+
+    def result(rows: list[dict], attrs: dict) -> dict:
+        return _forecast_result(
+            entity_id,
+            friendly_name,
+            forecast_type,
+            rows,
+            attrs,
+            resolution_metadata,
+            target_date=target_date,
+            zone=zone,
+        )
+
     try:
         resp = await ha_client.call_service(
             "weather", "get_forecasts", entity_id, {"type": forecast_type}, return_response=True
@@ -1032,7 +1102,7 @@ async def _query_weather_forecast(
         attributes = entity_data if isinstance(entity_data, dict) else {}
         forecasts = entity_data if isinstance(entity_data, list) else attributes.get("forecast", [])
         if forecasts:
-            return _forecast_result(entity_id, friendly_name, forecast_type, forecasts, attributes, resolution_metadata)
+            return result(forecasts, attributes)
         logger.warning(
             "weather.get_forecasts returned no forecast entries for %s (response keys: %s)",
             entity_id,
@@ -1050,9 +1120,7 @@ async def _query_weather_forecast(
             attributes = state_resp.get("attributes", {})
             forecast_attr = attributes.get("forecast", [])
             if forecast_attr:
-                return _forecast_result(
-                    entity_id, friendly_name, forecast_type, forecast_attr, attributes, resolution_metadata
-                )
+                return result(forecast_attr, attributes)
     except Exception:
         logger.warning("Fallback forecast query failed for %s", entity_id, exc_info=True)
 
@@ -1157,6 +1225,7 @@ async def _handle_climate_read_action(
             parameters=params,
             preferred_area_id=preferred_area_id,
             action=action,
+            task_context=task_context,
         )
     if action_name == "query_entity_history":
         return await _query_entity_history(
