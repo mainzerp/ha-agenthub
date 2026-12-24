@@ -1,12 +1,29 @@
 # Version
 
-**Current Version:** 3.21.0
+**Current Version:** 3.21.1
 
 ## Recent Changes
 
-(tracking changes since 3.21.0)
+(tracking changes since 3.21.1)
 
 ## Version History
+
+### 3.21.1 (PATCH) -- forecast dates and faster voice replies
+
+Fixes in 7ccd5b0
+
+- Single-day forecasts use local weekdays and dates. Speech and display show
+  the requested day or report that it is unavailable.
+- Opening and closing covers can be acknowledged as soon as motion in the
+  requested direction is detected. Motion is distinct from confirmed completion.
+- Calendar reminders keep all enabled events, including all-day events. If
+  wording takes longer than 800 ms per reminder, the existing text is used.
+- Stateless AI tasks retain explicit length, count, format and tone requests
+  when the task is condensed. Single quips are prompted to stay concise.
+- Concurrent satellite tests isolate database visibility locks per event loop.
+
+Request order, cache behavior and speaker thresholds are unchanged. No
+configuration changes or database migration are required from 3.21.0.
 
 ### 3.21.0 (MINOR) -- multiroom voice, Music Assistant and personal memory
 
