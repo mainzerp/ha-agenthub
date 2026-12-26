@@ -22,12 +22,13 @@
     <script defer src="{{ static_url(request, '/dashboard/static/activity-orb.js') }}"></script>
     <script defer src="{{ static_url(request, '/dashboard/static/vendor/alpine/alpine-3.14.1.min.js') }}"></script>
 </head>
-<body x-data="dashboardShell()" class="dashboard-body">
+<body x-data="dashboardShell()" class="dashboard-body"
+      @keydown.escape.window="if (isMobile && sidebarOpen && !$event.target.closest('dialog')) { sidebarOpen = false; $refs.sidebarToggle.focus() }">
 
-    <a href="#main" class="skip-link">Skip to content</a>
+    <a href="#main" class="skip-link" :inert="isMobile && sidebarOpen">Skip to content</a>
 
     <!-- Mobile hamburger -->
-    <button class="sidebar-toggle" @click="sidebarOpen = !sidebarOpen" aria-label="Toggle sidebar"
+    <button class="sidebar-toggle" x-ref="sidebarToggle" @click="sidebarOpen = !sidebarOpen" aria-label="Toggle sidebar"
             aria-controls="dashboard-sidebar" x-bind:aria-expanded="sidebarOpen ? 'true' : 'false'">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="3" y1="6" x2="21" y2="6"/>
@@ -37,7 +38,8 @@
     </button>
 
     <!-- Mobile sidebar backdrop: tap outside the open sidebar to close it -->
-    <div class="sidebar-backdrop" x-show="isMobile && sidebarOpen" x-cloak @click="sidebarOpen = false" aria-hidden="true"></div>
+    <div class="sidebar-backdrop" x-show="isMobile && sidebarOpen" x-cloak
+         @click="sidebarOpen = false; $refs.sidebarToggle.focus()" aria-hidden="true"></div>
 
     <!-- Sidebar -->
     <aside id="dashboard-sidebar" class="sidebar" :class="{ 'sidebar-open': sidebarOpen }" :inert="sidebarInert ? true : null" :aria-hidden="sidebarInert ? 'true' : 'false'">
@@ -136,7 +138,7 @@
     </aside>
 
     <!-- Main content -->
-    <div class="main-content" :class="{ 'main-content-expanded': !sidebarOpen }">
+    <div class="main-content" :class="{ 'main-content-expanded': !sidebarOpen }" :inert="isMobile && sidebarOpen">
         <main id="main" class="page-content" tabindex="-1">
             <div class="page-header">
                 <div class="page-header-text">

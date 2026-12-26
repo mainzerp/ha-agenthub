@@ -273,6 +273,9 @@ class TestDashboardTemplateRendering:
         resp = await dashboard_client.get("/dashboard/agents")
         html = resp.text
         assert ':inert="sidebarInert ? true : null"' in html
+        assert html.count(':inert="isMobile && sidebarOpen"') == 2
+        assert "@keydown.escape.window=" in html
+        assert "$refs.sidebarToggle.focus()" in html
         assert ":aria-hidden=\"sidebarInert ? 'true' : 'false'\"" in html
 
     async def test_send_devices_page_has_labels_and_live_region(self, dashboard_client: httpx.AsyncClient):

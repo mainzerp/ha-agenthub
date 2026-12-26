@@ -425,13 +425,15 @@ Every dashboard page should use this structure inside `page_content`:
 
 The sidebar is data-driven from `app.dashboard.nav_config.NAV_GROUPS`. Five collapsible groups:
 
-1. **Operate** — Overview, Chat, System Health, Analytics, Traces
+1. **Operate** — Overview, Chat, System Health, Analytics, Traces, Logs
 2. **Configure** — Agents, Custom Agents, Personality, Entity Index, MCP Servers, Plugins
-3. **Domain Data** — Send Devices, Satellites, Timers, Calendar, Persons, Voice Profiles
+3. **Domain Data** — Send Devices, Satellites, Timers, Calendar, Persons, Voice Profiles, Memory
 4. **Performance** — Cache
 5. **System** — Settings
 
 Group expand/collapse state persists to `localStorage` key `dash.sidebar.groups`.
+While the mobile menu is open, the main content and skip link are inert. Escape and backdrop
+clicks close the menu and restore focus to the toggle.
 
 ## Shared JavaScript Components
 

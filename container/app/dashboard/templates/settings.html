@@ -13,7 +13,7 @@
 
     <div class="settings-layout">
         <!-- Left rail -->
-        <div class="settings-rail">
+        <div class="settings-rail" @resize.window.debounce="revealCategory()">
             <div class="settings-search">
                 <input type="text" class="form-input" placeholder="Search settings..."
                        x-model="search" aria-label="Search settings">
@@ -26,7 +26,9 @@
                        @click="search = ''"
                        :aria-current="activeCategory === cat.key ? 'page' : false">
                         <span x-text="cat.label"></span>
-                        <span class="settings-rail-count" x-show="cat.count > 0" x-text="cat.count"></span>
+                        <template x-if="cat.count > 0">
+                            <span class="settings-rail-count" x-text="cat.count"></span>
+                        </template>
                     </a>
                 </template>
             </nav>
@@ -605,11 +607,18 @@ function settingsPage() {
             const hash = window.location.hash.slice(1).replace(/^'(.*)'$/, '$1');
             this.activeCategory = this.categories.some(cat => cat.key === hash) ? hash : 'llm';
             this.search = '';
+            this.revealCategory();
+        },
+
+        revealCategory() {
             this.$nextTick(() => {
                 const active = this.$root.querySelector('.settings-rail-item.active');
-                if (active && active.parentElement.scrollWidth > active.parentElement.clientWidth) {
-                    active.scrollIntoView({block: 'nearest', inline: 'nearest'});
-                }
+                if (!active) return;
+                const rail = active.parentElement;
+                const item = active.getBoundingClientRect();
+                const bounds = rail.getBoundingClientRect();
+                if (item.right > bounds.right) rail.scrollLeft += Math.ceil(item.right - bounds.right);
+                else if (item.left < bounds.left) rail.scrollLeft -= Math.ceil(bounds.left - item.left);
             });
         },
 
@@ -744,6 +753,8 @@ function settingsPage() {
                 }
                 cat.count = count;
             }
+            // Count badges change the widths of the links before the active category.
+            if (!term) this.revealCategory();
         },
 
         async loadHaConnection() {
