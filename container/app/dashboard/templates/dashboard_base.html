@@ -25,7 +25,7 @@
     <script defer src="{{ static_url(request, '/dashboard/static/activity-orb.js') }}"></script>
     <script defer src="{{ static_url(request, '/dashboard/static/vendor/alpine/alpine-3.14.1.min.js') }}"></script>
 </head>
-<body x-data="dashboardShell()" x-init="init()" class="dashboard-body">
+<body x-data="dashboardShell()" class="dashboard-body">
 
     <a href="#main" class="skip-link">Skip to content</a>
 
@@ -166,7 +166,7 @@
     </div>
 
     <!-- Command palette (Phase 5) -->
-    <div x-data="dashCommandPalette()" x-init="init()">
+    <div x-data="dashCommandPalette()">
         <template x-if="open">
             <div class="cmdk-overlay" @click="open = false">
                 <div class="cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette" @click.stop>

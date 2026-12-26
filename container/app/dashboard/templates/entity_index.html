@@ -3,7 +3,7 @@
 {% block page_css %}<link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/pages/entity_index.css') }}">{% endblock %}
 {% block header_title %}Entity Index{% endblock %}
 {% block page_content %}
-<div x-data="entityIndexPage()" x-init="init()">
+<div x-data="entityIndexPage()">
     <div x-show="error" class="alert alert-error mb-md cursor-pointer" x-text="error" @click="error = null"></div>
 
     <div class="page-header">

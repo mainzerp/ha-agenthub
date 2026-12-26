@@ -3,7 +3,7 @@
 {% block page_css %}<link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/pages/satellites.css') }}">{% endblock %}
 {% block header_title %}Satellites{% endblock %}
 {% block page_content %}
-<div x-data="satellitesPage()" x-init="init()">
+<div x-data="satellitesPage()">
     <div id="satellites-alpine-warning" class="card alpine-warning">
         <p class="m-0 text-danger fw-600">
             The satellite overview failed to initialize (Alpine.js unavailable). Reload the page or restore network access.

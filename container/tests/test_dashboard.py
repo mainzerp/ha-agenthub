@@ -1189,6 +1189,15 @@ def test_command_palette_keyboard_navigation_and_search_reset():
     )
 
 
+def test_dashboard_alpine_initializers_run_once():
+    templates = Path(__file__).parents[1] / "app/dashboard/templates"
+    for template in templates.glob("*.html"):
+        html = template.read_text(encoding="utf-8")
+        # Alpine already calls the component's init() on mount.
+        assert 'x-init="init()"' not in html, template.name
+    assert 'x-data="calendarPage()" x-init="loadAll()"' not in (templates / "calendar.html").read_text(encoding="utf-8")
+
+
 def test_dashboard_base_wires_toast_and_palette_events():
     template = (Path(__file__).parents[1] / "app/dashboard/templates/dashboard_base.html").read_text(encoding="utf-8")
     assert '@dashboard-toast.window="push($event.detail.message, $event.detail.kind)"' in template

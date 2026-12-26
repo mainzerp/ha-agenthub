@@ -3,7 +3,7 @@
 {% block page_css %}<link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/pages/timers.css') }}">{% endblock %}
 {% block header_title %}Timers & Alarms{% endblock %}
 {% block page_content %}
-<div x-data="timersPage()" x-init="init()">
+<div x-data="timersPage()">
     <div x-show="error" class="alert alert-error mb-md cursor-pointer" x-text="error" @click="error = null"></div>
 
     <div id="timers-alpine-warning" class="card alpine-warning">

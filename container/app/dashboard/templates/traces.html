@@ -4,7 +4,7 @@
 {% block header_title %}Request Traces{% endblock %}
 {% block page_subtitle %}<p class="page-subtitle">Inspect individual request flows.</p>{% endblock %}
 {% block page_content %}
-<div class="traces-page" x-data="tracesListPage()" x-init="init()">
+<div class="traces-page" x-data="tracesListPage()">
     <section class="card trace-filters" aria-label="Filter traces">
         <label class="form-label" for="trace-search">Search requests</label>
         <input id="trace-search" type="search" class="form-input" placeholder="Search user input, user name or conversation..." x-model="search" @keyup.enter="page=1; loadTraces()" @input.debounce.500ms="page=1; loadTraces()">

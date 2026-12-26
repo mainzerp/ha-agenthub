@@ -11,7 +11,7 @@
 <a class="btn btn-sm btn-secondary" href="{{ root_url(request, '/dashboard/traces') }}">Back to List</a>
 {% endblock %}
 {% block page_content %}
-<div class="trace-detail-page" x-data="traceDetailPage()" x-init="init()">
+<div class="trace-detail-page" x-data="traceDetailPage()">
     <p x-show="loadError" role="alert" class="card trace-error">Could not load this trace. <button class="btn btn-sm btn-secondary" @click="loadDetail()">Retry</button></p>
 
     <template x-if="loading">
