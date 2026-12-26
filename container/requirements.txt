@@ -27,7 +27,7 @@ httpx==0.28.1
 
 # Data validation
 pydantic==2.14.1
-pydantic-settings==2.15.0
+pydantic-settings==2.16.4
 # JSON Schema validation (AI-task structured output; litellm caps it below 5)
 jsonschema>=4.26.0,<5.0.0
 
