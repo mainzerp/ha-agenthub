@@ -60,6 +60,7 @@ from app.agents.base import (
     wrap_untrusted_data,
 )
 from app.agents.decorator import agent
+from app.agents.followup import spoken_choices
 from app.agents.playback_defaults import music_player_mirrors, request_playback, satellite_playback_defaults
 from app.agents.preference_hints import preference_hints, preferred_player_ids
 from app.analytics.tracer import _optional_span
@@ -412,6 +413,13 @@ _UNAVAILABLE_STATE = "unavailable"
 # ``(name_hits, fuzzy_name_hits, identity_hits, area_hits)``.
 RecallScore = tuple[int, int, int, int]
 _ZERO_RECALL_SCORE: RecallScore = (0, 0, 0, 0)
+
+
+def _record_spoken_choices(metadata: dict, speech: str, recalled: list[tuple[Any, RecallScore]]) -> None:
+    """Carry visible labels to mediation without exporting the recall pool."""
+    choices = spoken_choices(speech, (getattr(entry, "friendly_name", "") for entry, _ in recalled))
+    if choices:
+        metadata["followup_choices"] = list(choices)
 
 
 def _recall_query_tokens(task: DispatchTask) -> set[str]:
@@ -1752,6 +1760,8 @@ class ActionableAgent(BaseAgent):
                 )
                 metadata = self._executor_metadata(result, agent_id=agent_id, action=action.get("action"))
                 metadata["speech_source"] = speech_source
+                if followup_question and recalled:
+                    _record_spoken_choices(metadata, final_speech, recalled)
                 _t5 = time.perf_counter()
                 logger.info(
                     "dispatch_timing agent=%s pre_entities=%.1fms entities=%.1fms llm_parse=%.1fms ha_action=%.1fms post_action=%.1fms total=%.1fms",
@@ -1818,7 +1828,10 @@ class ActionableAgent(BaseAgent):
             )
 
         # Path C: No action (informational)
-        return self._handle_parse_miss(task, response)
+        clarification = self._handle_parse_miss(task, response)
+        if clarification.voice_followup and recalled:
+            _record_spoken_choices(clarification.metadata, clarification.speech, recalled)
+        return clarification
 
 
 # ---------------------------------------------------------------------------

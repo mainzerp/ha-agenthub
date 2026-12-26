@@ -63,6 +63,7 @@ class DispatchResult:
     # is skipped so the hedge is never rephrased into a success claim.
     verify_unconfirmed: bool = False
     visual_response: WeatherForecast | None = None
+    followup_choices: tuple[str, ...] = ()
 
 
 class PipelineDirector:

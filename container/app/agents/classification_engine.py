@@ -16,6 +16,7 @@ from typing import Any
 import litellm
 
 from app.agents.agent_registry import CachedAgentRegistry
+from app.agents.base import UNTRUSTED_DATA_NOTE, UNTRUSTED_TEXT_MAX_CHARS, sanitize_untrusted_text, wrap_untrusted_data
 from app.agents.cache_orchestrator import routing_hit_is_still_valid
 from app.agents.speaker_topics import TOPIC_MARKER, classification_topic
 from app.agents.turn_scope import turns_are_fresh
@@ -125,6 +126,7 @@ class ClassificationEngine:
         append_conversation_turn_messages: Callable[[list[dict], list[dict], Any], None] | None = None,
         entity_index: Any | None = None,
         get_pending_agent: Callable[[str | None], str | None] | None = None,
+        get_pending_choices: Callable[[str | None, str], tuple[str, ...]] | None = None,
     ) -> None:
         self._agent_registry = agent_registry
         self._cache_manager = cache_manager
@@ -137,6 +139,7 @@ class ClassificationEngine:
         # Follow-up pinning: returns the agent that asked the clarifying
         # question consumed by the current turn (None when unknown).
         self._get_pending_agent = get_pending_agent
+        self._get_pending_choices = get_pending_choices
 
     async def _get_known_agents(self) -> set[str]:
         return await self._agent_registry.get_known_agents()
@@ -413,12 +416,33 @@ class ClassificationEngine:
             messages[0]["content"] = messages[0]["content"].replace("{previous_agent_hint}", previous_agent_hint)
             followup_hint = ""
             if pending_question:
+                options = (
+                    self._get_pending_choices(conversation_id, pending_question)
+                    if pending_agent and self._get_pending_choices
+                    else ()
+                )
+                context: dict[str, Any] = {
+                    "question": sanitize_untrusted_text(pending_question, UNTRUSTED_TEXT_MAX_CHARS)
+                }
+                if options:
+                    context["offered_choices"] = [sanitize_untrusted_text(name) for name in options]
+                subspan["metadata"]["offered_choice_count"] = len(options)
                 followup_hint = (
-                    f"The assistant's previous message was a clarifying question: '{pending_question}'. "
+                    f"The assistant asked this clarifying question. {UNTRUSTED_DATA_NOTE}\n"
+                    f"{wrap_untrusted_data(json.dumps(context, ensure_ascii=False))}\n"
                     "If the user's message plausibly answers it, merge the answer with the earlier "
                     "request into ONE condensed task for the same agent. If the message is unrelated "
                     "background chatter that does not answer the question, route to noise instead."
                 )
+                if options:
+                    followup_hint += (
+                        " Before switching topics, compare how the reply sounds with the distinctive parts of "
+                        "the offered names in the user's language. Speech recognition can split or merge words. "
+                        "When one choice clearly fits the sound and context, use its offered name verbatim in the "
+                        "merged task with the original action and constraints. Use the actual question for ordinals. "
+                        "If several fit, request clarification without guessing a device. A clear new request, "
+                        "cancellation or noise still takes precedence."
+                    )
                 if pending_agent:
                     followup_hint += (
                         f" The question was asked by {pending_agent}. When the user's message answers it "

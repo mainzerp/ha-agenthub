@@ -9,6 +9,7 @@ the cancel-wins sanitizer rule.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 import time
@@ -116,6 +117,79 @@ def _prelude(task: IngressTask, classifications, **overrides) -> PipelinePrelude
 
 
 class TestFollowupPinning:
+    @pytest.mark.parametrize("streamed", [False, True], ids=["mediated", "streamed"])
+    @patch("app.agents.orchestrator.SettingsRepository")
+    @patch("app.llm.client.complete", new_callable=AsyncMock)
+    async def test_spoken_choices_reach_the_next_classification(self, mock_complete, mock_settings, streamed):
+        """A speech recognition error can be resolved in the normal pending-question classification."""
+        mock_settings.get_value = AsyncMock(side_effect=_settings())
+        orch, dispatcher = _make_orchestrator()
+        mock_complete.return_value = "light-agent (95%): turn on the lamp"
+        question = "Which one, Desk lamp or Hall lamp?"
+        followup = {
+            "voice_followup": True,
+            "metadata": {"followup_choices": ["Hall lamp", "Desk lamp", "Omitted lamp"]},
+        }
+        task = _task("turn on the lamp", source="ha")
+        if streamed:
+
+            async def _stream(_request):
+                yield {"token": question, "done": False}
+                yield {"token": "", "done": True, **followup}
+
+            dispatcher.dispatch_stream = _stream
+            chunks = [chunk async for chunk in orch.handle_task_stream(task)]
+            assert chunks[-1]["voice_followup"] is True
+        else:
+            dispatcher.dispatch.return_value = {"speech": "Hall lamp, Desk lamp or Omitted lamp?", **followup}
+            with (
+                patch.object(orch, "_get_personality_cached", return_value="Keep it short."),
+                patch.object(orch, "_mediate_response", return_value=(question, False)),
+            ):
+                result = await orch.handle_task(task)
+            assert result["speech"] == question
+            assert result["voice_followup"] is True
+
+        mock_complete.reset_mock()
+        mock_complete.return_value = "[ANSWER] general-agent (90%): turn on Desk lamp"
+        dispatcher.dispatch.return_value = {"speech": "Done."}
+        await orch.handle_task(_task("desk lamb", source="ha"))
+
+        mock_complete.assert_awaited_once()
+        system = mock_complete.await_args.args[1][0]
+        assert system["role"] == "system"
+        prompt = system["content"]
+        choices, _ = json.JSONDecoder().raw_decode(prompt.split('"offered_choices":', 1)[1].lstrip())
+        assert choices == ["Desk lamp", "Hall lamp"]
+        assert "how the reply sounds" in prompt
+        request = dispatcher.dispatch.await_args.args[0]
+        assert request.params["agent_id"] == "light-agent"
+        dispatched = request.params["task"]
+        assert dispatched.context.pending_question == question
+        assert dispatched.context.is_followup is True
+        assert dispatched.description == "turn on Desk lamp"
+
+    @patch("app.agents.orchestrator.SettingsRepository")
+    @patch("app.llm.client.complete", new_callable=AsyncMock)
+    async def test_offered_choices_do_not_pin_a_new_topic(self, mock_complete, mock_settings):
+        mock_settings.get_value = AsyncMock(side_effect=_settings())
+        orch, dispatcher = _make_orchestrator()
+        orch._conversation_manager.set_pending_question(
+            "conv-topic", "Desk lamp or Hall lamp?", "light-agent", choices=("Desk lamp", "Hall lamp")
+        )
+        mock_complete.return_value = "music-agent (95%): play jazz"
+        dispatcher.dispatch.return_value = {"speech": "Playing jazz."}
+
+        await orch.handle_task(_task("play jazz", conversation_id="conv-topic", source="ha"))
+
+        mock_complete.assert_awaited_once()
+        assert '"offered_choices"' in mock_complete.await_args.args[1][0]["content"]
+        request = dispatcher.dispatch.await_args.args[0]
+        assert request.params["agent_id"] == "music-agent"
+        assert request.params["task"].context.pending_question is None
+        assert request.params["task"].context.is_followup is False
+        assert not orch._conversation_manager.has_pending_question("conv-topic")
+
     @patch("app.agents.orchestrator.SettingsRepository")
     @patch("app.llm.client.complete", new_callable=AsyncMock)
     async def test_answer_marked_by_classifier_is_pinned_to_asking_agent(self, mock_complete, mock_settings):

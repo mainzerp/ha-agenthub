@@ -44,10 +44,14 @@ def test_noise_restore_and_speaker_change_do_not_touch_another_device():
     manager = ConversationManager()
     for device in ("left", "right"):
         with conversation_device(device):
-            manager.set_pending_question(CID, f"{device}?", f"{device}-agent")
+            choices = (f"{device} desk", f"{device} wall")
+            manager.set_pending_question(CID, f"{device}?", f"{device}-agent", choices=choices)
             assert manager.pop_pending_question(CID)["question"] == f"{device}?"
+            assert manager.popped_pending_choices(CID, f"{device}?") == choices
+            assert not manager.popped_pending_choices(CID, "Another question?")
     with conversation_device("right"):
         manager.forget_popped_pending(CID)
+        assert not manager.popped_pending_choices(CID, "right?")
     with conversation_device("left"):
         assert manager.popped_pending_agent(CID) == "left-agent"
         manager.restore_pending_question(CID)
@@ -57,7 +61,9 @@ def test_noise_restore_and_speaker_change_do_not_touch_another_device():
     assert not manager.has_pending_question(CID)
     with conversation_device("left"):
         assert manager.pop_pending_question(CID)["question"] == "left?"
+        assert manager.popped_pending_choices(CID, "left?") == ("left desk", "left wall")
         assert manager.pop_pending_question(CID) is None
+        assert not manager.popped_pending_choices(CID, "left?")
 
 
 async def test_stream_and_non_stream_turns_share_only_their_own_question():

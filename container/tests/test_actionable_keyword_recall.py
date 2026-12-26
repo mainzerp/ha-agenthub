@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.agents.actionable import LightAgent
+from app.agents.followup import spoken_choices
 from app.models.agent import DispatchTask, LastEntity, TaskContext
 
 
@@ -261,6 +262,33 @@ async def test_handle_parse_miss_followup_question_heuristic():
     prose = agent._handle_parse_miss(_task("x"), "I am not sure which light you mean.")
     assert question.voice_followup is True
     assert prose.voice_followup is False
+
+
+def test_spoken_choices_require_distinct_complete_names_in_speech_order():
+    names = ["Shade", "Shade West", "Shade West All", "Desk (1)", "Hidden"]
+    assert spoken_choices("DESK (1) or Shade West All?", names) == ("Desk (1)", "Shade West All")
+    assert not spoken_choices("Shade West All?", names)
+    assert not spoken_choices("Shades or Desk (1)?", names)
+    assert not spoken_choices("Shade, Desk (1) or Shade?", names)
+    assert not spoken_choices("West or All?", names)
+
+
+@pytest.mark.asyncio
+async def test_clarification_exports_only_visible_labels_in_question_order():
+    entries = [
+        _entry("light.main", "Kitchen Main"),
+        _entry("light.strips", "Kitchen Strips"),
+        _entry("light.spots", "Kitchen Spots"),
+        _entry("light.hidden", "Kitchen Accent"),
+    ]
+    agent = _make_agent(entries)
+    agent._call_llm = AsyncMock(return_value="Kitchen Spots, Kitchen Main or Kitchen Accent?")
+    agent._load_prompt_async = AsyncMock(return_value="prompt")
+    with patch("app.agents.actionable.filter_visible_results", new=AsyncMock(return_value=entries[:3])):
+        result = await agent.handle_task(_task("turn on the kitchen lights"))
+    assert result.voice_followup
+    assert result.metadata["followup_choices"] == ["Kitchen Spots", "Kitchen Main"]
+    agent._call_llm.assert_awaited_once()
 
 
 @pytest.mark.asyncio

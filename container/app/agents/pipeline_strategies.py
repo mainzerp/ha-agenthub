@@ -16,7 +16,7 @@ from app.agents.classification_engine import ClassificationEngine
 from app.agents.compound_utterance import looks_compound
 from app.agents.conversation_manager import ConversationManager, extract_resolved_entities
 from app.agents.dispatch_manager import DispatchManager, canned_error_code
-from app.agents.followup import resolve_voice_followup
+from app.agents.followup import choices_from_metadata, resolve_voice_followup
 from app.agents.mediation import TEMPLATE_SPEECH_SOURCES, speech_source_of, verify_unconfirmed_of
 from app.agents.personalization import mediation_speaker_kwargs, personalization_user_id, speaker_profile_id
 from app.agents.sanitize import strip_markdown
@@ -463,6 +463,7 @@ class DefaultDispatchStrategy(DispatchStrategy):
                 directive=directive,
                 directive_reason=directive_reason,
                 speech_source=speech_source_of((result or {}).get("metadata")),
+                followup_choices=choices_from_metadata((result or {}).get("metadata")),
                 verify_unconfirmed=verify_unconfirmed_of((result or {}).get("metadata")),
                 visual_response=visual_from_result(result),
             )
@@ -739,6 +740,7 @@ class DefaultFinalizationStrategy(FinalizationStrategy):
                 routing_entry_id=routing_entry_id,
                 canned_code=canned_error_code(agent_error),
                 speech_source=dispatch_result.speech_source,
+                followup_choices=dispatch_result.followup_choices,
                 localize_speech=dispatch_result.speech_source in TEMPLATE_SPEECH_SOURCES,
                 verify_unconfirmed=dispatch_result.verify_unconfirmed,
                 visual_response=dispatch_result.visual_response,

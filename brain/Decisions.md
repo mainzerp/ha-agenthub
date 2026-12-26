@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-26 — Let the classifier compare spoken choices
+
+A misheard device choice can resemble a new request before the device
+agent sees the reply. Give the existing classifier the names retained in
+the spoken question, since mediation can omit or reorder the agent's list.
+Keep the decision with the model to allow topic changes without language
+rules, extra inference or changes to cache and dispatch order.
+
 ## 2026-12-24 — Keep enabled calendar reminders and bound phrasing time
 
 The owner wants all configured reminders, including shared all-day events.

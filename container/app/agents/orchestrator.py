@@ -42,7 +42,7 @@ from app.agents.dispatch_manager import (
 )
 from app.agents.enrollment_turn import handle_enrollment_turn
 from app.agents.filler_coordinator import FillerCoordinator, FillerGeneration
-from app.agents.followup import organic_followup_allowed, resolve_voice_followup
+from app.agents.followup import choices_from_metadata, organic_followup_allowed, resolve_voice_followup, spoken_choices
 from app.agents.language_detect import detect_user_language, warm_up_language_detector
 from app.agents.mediation import (
     TEMPLATE_SPEECH_SOURCES,
@@ -517,6 +517,7 @@ class StreamingContext:
     action_executed: Any = None
     stream_error: str | None = None
     stream_voice_followup: bool = False
+    followup_choices: tuple[str, ...] = ()
     # P0 first-frame latency: True once at least one agent token was relayed
     # downstream as a non-terminal chunk (mediation inactive for the turn).
     relayed_tokens: bool = False
@@ -659,6 +660,7 @@ class OrchestratorAgent(BaseAgent):
             append_conversation_turn_messages=self._append_conversation_turn_messages,
             entity_index=entity_index,
             get_pending_agent=lambda cid: self._conversation_manager.popped_pending_agent(cid),
+            get_pending_choices=lambda cid, question: self._conversation_manager.popped_pending_choices(cid, question),
         )
         self._cache_orchestrator = CacheOrchestrator(
             cache_manager=cache_manager,
@@ -2044,6 +2046,7 @@ class OrchestratorAgent(BaseAgent):
         classifications: list[tuple[str, str, float | None]],
         voice_followup_requested: bool,
         mediated_followup: bool = False,
+        followup_choices: tuple[str, ...] = (),
         routed_to: str | None = None,
         skip_response_cache: bool = False,
         used_origin_context: bool = False,
@@ -2076,7 +2079,11 @@ class OrchestratorAgent(BaseAgent):
         # pending question (the typed answer is still a follow-up) but never
         # request a voice follow-up.
         if followup_question:
-            self._conversation_manager.set_pending_question(conversation_id, speech, routed_to)
+            choices = spoken_choices(speech, followup_choices) if voice_followup_requested and followup_choices else ()
+            if choices:
+                self._conversation_manager.set_pending_question(conversation_id, speech, routed_to, choices=choices)
+            else:
+                self._conversation_manager.set_pending_question(conversation_id, speech, routed_to)
         elif canned_code in RETRYABLE_CANNED_CODES and not source_is_stateless_task(source):
             self._conversation_manager.restore_pending_question(conversation_id)
         voice_followup_effective = await resolve_voice_followup(
@@ -2214,6 +2221,7 @@ class OrchestratorAgent(BaseAgent):
         turns: list,
         classifications: list[tuple[str, str, float | None]],
         voice_followup_requested: bool,
+        followup_choices: tuple[str, ...] = (),
         routed_to: str | None = None,
         mediation_agent: str | None = None,
         skip_mediation_on_error: bool = True,
@@ -2352,6 +2360,7 @@ class OrchestratorAgent(BaseAgent):
                 turns=turns,
                 classifications=classifications,
                 voice_followup_requested=voice_followup_requested,
+                followup_choices=followup_choices,
                 mediated_followup=mediated_followup,
                 routed_to=routed_to,
                 skip_response_cache=skip_response_cache,
@@ -3231,6 +3240,7 @@ class OrchestratorAgent(BaseAgent):
                 sc.stream_reason = chunk_result.get("reason")
             if done:
                 sc.speech_source = speech_source_of(chunk_result.get("metadata"))
+                sc.followup_choices = choices_from_metadata(chunk_result.get("metadata"))
                 sc.verify_unconfirmed = verify_unconfirmed_of(chunk_result.get("metadata"))
                 sc.visual_response = visual_from_result(chunk_result)
             await _ensure_relay_decided()
@@ -3766,6 +3776,7 @@ class OrchestratorAgent(BaseAgent):
                     turns=turns,
                     classifications=classifications,
                     voice_followup_requested=sc.stream_voice_followup,
+                    followup_choices=sc.followup_choices,
                     mediated_followup=followup,
                     routed_to=routed_to,
                     skip_response_cache=False,
@@ -3793,6 +3804,7 @@ class OrchestratorAgent(BaseAgent):
                 turns=turns,
                 classifications=classifications,
                 voice_followup_requested=sc.stream_voice_followup,
+                followup_choices=sc.followup_choices,
                 routed_to=routed_to,
                 mediation_agent=routed_to,
                 skip_mediation_on_error=False,

@@ -678,19 +678,36 @@ The answer must come from the same [conversation and device](#conversation-histo
 The classify stage injects the stored history plus a
 previous-agent hint and condenses the short answer against the pending
 question. The container also records the pending question itself
-(in-memory, 300 s TTL, single-shot) with the agent that asked it, for
-single- and multi-agent turns, when `voice_followup` is effective:
-the answering turn bypasses the action-cache replay and the routing
-cache, classification gets a follow-up merge hint so the condensed task
-is self-contained, and a tied candidate block inverts its ambiguity
-annotation to choose-and-act instead of re-asking. The answer is pinned
-to the asking agent: the classification LLM (same single call) prefixes
-its line with `[ANSWER]` when the message answers the question, and the
-orchestrator then dispatches to the asking agent with
+(in-memory, 300 s TTL, single-shot) with the asking agent or agents
+before deciding whether to reopen the microphone. This includes text
+turns and turns with voice enrollment active. Noise and retryable canned
+replies restore the question and its choices with a fresh 300 s TTL.
+The answering turn bypasses action-cache replay and the routing cache.
+The classifier gets a merge hint for a self-contained task. A tied
+candidate block asks the agent to choose and act if an answer fits.
+
+On single-agent device clarifications, optional A2A metadata
+`followup_choices` carries complete friendly names from visible recall
+that occur in the agent question. The orchestrator matches them again in
+the final speech. It keeps two to fifteen distinct labels in spoken order
+with the pending question. Repeated matches or too few names leave only
+the question text. These hints carry no entity IDs or execution authority.
+The existing classifier call receives the question as untrusted data.
+It also receives `offered_choices` for a registered, pinnable asking
+agent when labels are available. The prompt asks the model to compare
+similar sounds, use the spoken question for ordinals and seek clarification
+when several options fit. The `classify.conversation_turns` span records
+`offered_choice_count` (zero without hints) for pending questions.
+Entity validation still runs on the answering turn.
+
+The classification LLM prefixes an answer with `[ANSWER]` to pin it
+to the asking agent. The orchestrator dispatches it with
 `context.pending_question` and `context.is_followup` set. Without the
-marker the turn is classified normally; when it goes to another agent,
-the stale follow-up context is dropped. Comma-joined multi-agent askers,
-`send-agent` and pseudo agents are never pinned. On every response path the integration sends the HA chat
+marker the turn is classified normally. If no asking agent remains among
+the targets, the orchestrator drops the follow-up context. Comma-joined
+multi-agent askers, `send-agent`, internal-only and pseudo agents are never pinned.
+
+On every response path the integration sends the HA chat
 session id (`chat_log.conversation_id`; HA assigns a fresh ULID when the
 caller sent none and replaces unknown non-ULID ids) to the container and
 places the same id into the `ConversationResult`; the container's own

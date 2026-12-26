@@ -214,6 +214,14 @@ Live pipeline in board format — headings are columns, cards are
 
 ## Testing
 
+- Spoken choices in follow-up routing · priority: P1 · area: voice
+  The existing classifier gets device names retained in the spoken question.
+  After deployment, ask a Show to open the living room shades and answer with
+  the group name after a hesitation. In `/dashboard/traces`, check
+  `classify.conversation_turns.offered_choice_count` and the selected cover.
+  Repeat with an explicit request to play music. Verify the topic changes.
+  Local tests mock classification. Live STT and model behavior need review.
+
 - Mediation must not invent follow-ups or success claims (#237) · priority: P1 · area: orchestrator
   Outcome: a mediated or merged `[FOLLOWUP]` counts only when an organic
   follow-up was rolled; prompts forbid added questions/offers, keep

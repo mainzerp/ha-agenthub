@@ -422,7 +422,9 @@ class ConversationManager:
             self._evict_stale_conversations()
         return [dict(e) for e in entities[:limit]]
 
-    def set_pending_question(self, conversation_id: str, question: str, agent_id: str) -> None:
+    def set_pending_question(
+        self, conversation_id: str, question: str, agent_id: str, *, choices: tuple[str, ...] = ()
+    ) -> None:
         """Record that the last assistant turn asked a clarifying question.
 
         Stored in memory only (no DB): the state is meaningless after a
@@ -431,10 +433,10 @@ class ConversationManager:
         if not conversation_id:
             return
         key = conversation_key(conversation_id)
-        self._pending_questions[key] = (
-            time.monotonic(),
-            {"question": question, "agent_id": agent_id},
-        )
+        payload: dict[str, Any] = {"question": question, "agent_id": agent_id}
+        if choices:
+            payload["choices"] = choices
+        self._pending_questions[key] = (time.monotonic(), payload)
         self._pending_questions.move_to_end(key)
         self._last_popped_pending.pop(key, None)
         self._evict_stale_conversations()
@@ -489,6 +491,13 @@ class ConversationManager:
         payload = self._last_popped_pending.get(conversation_key(conversation_id))
         return payload.get("agent_id") if payload else None
 
+    def popped_pending_choices(self, conversation_id: str | None, question: str) -> tuple[str, ...]:
+        """Only return options for the question consumed in this scope."""
+        payload = self._last_popped_pending.get(conversation_key(conversation_id)) if conversation_id else None
+        if payload and payload["question"] == question:
+            return payload.get("choices", ())
+        return ()
+
     def forget_popped_pending(self, conversation_id: str | None) -> None:
         """Drop the payload popped by the current turn without re-arming it.
 
@@ -509,7 +518,9 @@ class ConversationManager:
             return
         payload = self._last_popped_pending.pop(conversation_key(conversation_id), None)
         if payload:
-            self.set_pending_question(conversation_id, payload["question"], payload["agent_id"])
+            self.set_pending_question(
+                conversation_id, payload["question"], payload["agent_id"], choices=payload.get("choices", ())
+            )
 
     def _evict_stale_conversations(self) -> None:
         """Remove conversations older than TTL and enforce max count."""
