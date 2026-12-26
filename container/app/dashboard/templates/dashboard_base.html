@@ -158,7 +158,12 @@
     </div>
 
     <!-- Toast container -->
-    <div id="toast-root" class="toast-container" x-data="dashToasts()" @dashboard-toast.window="push($event.detail.message, $event.detail.kind)" aria-live="polite" aria-atomic="true"></div>
+    <div id="toast-root" class="toast-container" x-data="dashToasts()" @dashboard-toast.window="push($event.detail.message, $event.detail.kind)" aria-live="polite" aria-relevant="additions text">
+        <template x-for="item in toasts" :key="item.id">
+            <div class="toast" :class="item.kind === 'error' ? 'toast-error' : item.kind === 'success' ? 'toast-success' : 'toast-info'"
+                 x-text="item.message"></div>
+        </template>
+    </div>
 
     <!-- Command palette (Phase 5) -->
     <div x-data="dashCommandPalette()" x-init="init()">

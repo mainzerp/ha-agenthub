@@ -1192,6 +1192,8 @@ def test_command_palette_keyboard_navigation_and_search_reset():
 def test_dashboard_base_wires_toast_and_palette_events():
     template = (Path(__file__).parents[1] / "app/dashboard/templates/dashboard_base.html").read_text(encoding="utf-8")
     assert '@dashboard-toast.window="push($event.detail.message, $event.detail.kind)"' in template
+    assert 'x-for="item in toasts"' in template
+    assert 'x-text="item.message"' in template
     assert '@keydown="onKeydown($event)"' in template
 
 

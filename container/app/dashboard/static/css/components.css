@@ -1057,6 +1057,7 @@ input[type="range"]::-moz-range-thumb {
     -webkit-backdrop-filter: blur(12px);
     border: 1px solid;
     animation: toast-in 0.3s ease forwards;
+    overflow-wrap: anywhere;
     max-width: 24rem;
 }
 
