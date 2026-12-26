@@ -1222,7 +1222,7 @@ def test_custom_provider_save_preserves_or_explicitly_replaces():
             page.showProviderMessage = () => {};
             page.addCustomProvider();
             assert.equal(page.customProviders[0].replace_headers, false);
-            await page.loadCustomProviders();
+            await page.loadProviders(true);
             const cp = page.customProviders[0];
             assert.equal(cp.replace_headers, false);
             assert.equal(cp.api_key, '');
@@ -1598,10 +1598,63 @@ def test_provider_test_shows_detail_and_omits_default_custom_model():
             await page.testProvider('groq');
             assert.deepEqual(messages.at(-1), ['groq (auth): Invalid API key', 'error']);
             assert.deepEqual(invalidated, ['anthropic']);
-            await page.testCustomProvider({ api_key: '', model: '' });
+            const cp = {saved_url: 'https://a.invalid', base_url: 'https://a.invalid', api_key: '', model: ''};
+            await page.testCustomProvider(cp);
             assert.ok(!('model' in bodies.at(-1)));
-            await page.testCustomProvider({ api_key: '', model: 'kimi-latest' });
+            await page.testCustomProvider({...cp, model: 'kimi-latest'});
             assert.equal(bodies.at(-1).model, 'custom_openai/kimi-latest');
+        })().catch(e => { console.error(e); process.exitCode = 1; });
+        """,
+    )
+
+
+def test_provider_tests_require_saved_connections_and_restore_keyless_urls():
+    _run_dashboard_script(
+        "settings.html",
+        r"""
+        const assert = require('node:assert/strict');
+        (async () => {
+            const tests = [];
+            const providers = {
+                ollama: {configured: true, url: 'http://local.invalid'},
+                custom_openai: {configured: false, name: 'Local', url: 'https://a.invalid/v1'}
+            };
+            global.window = {dashboardApi: {
+                json: async (url, opts) => {
+                    if (!opts) return {providers};
+                    tests.push(JSON.parse(opts.body));
+                    return {status: 'ok'};
+                },
+                request: async () => {}
+            }};
+            const page = settingsPage();
+            page.showProviderMessage = () => {};
+            await page.loadProviders(true);
+            assert.equal(page.providerKeys.ollama, providers.ollama.url);
+            const cp = page.customProviders[0];
+            assert.equal(cp.configured, false);
+            assert.equal(cp.base_url, providers.custom_openai.url);
+            await page.testCustomProvider(cp);
+            await page.testProvider('ollama');
+            assert.deepEqual(tests, [{provider: 'custom_openai'}, {provider: 'ollama', api_key: null}]);
+            page.providerKeys.ollama = 'http://other.invalid';
+            await page.testProvider('ollama');
+            cp.replace_headers = true;
+            await page.testCustomProvider(cp);
+            cp.replace_headers = false;
+            cp.api_key = 'new-key';
+            await page.testCustomProvider(cp);
+            cp.base_url = 'https://b.invalid/v1';
+            await page.testCustomProvider(cp);
+            assert.equal(tests.length, 2);
+            assert.equal(page.customEndpointChanged(cp), true);
+            await page.saveCustomProvider(cp);
+            assert.equal(cp.configured, true);
+            assert.equal(page.providerKeys.ollama, 'http://other.invalid');
+            await page.testCustomProvider(cp);
+            assert.deepEqual(tests[2], {provider: 'custom_openai'});
+            cp.base_url += '/';
+            assert.equal(page.customEndpointChanged(cp), false);
         })().catch(e => { console.error(e); process.exitCode = 1; });
         """,
     )

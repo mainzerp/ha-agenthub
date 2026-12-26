@@ -31,6 +31,7 @@ from app.db.repository import SettingsRepository
 from app.llm.providers import (
     OLLAMA_BASE_URL_KEY,
     PROVIDER_SECRET_MAP,
+    custom_openai_config_lock,
     get_api_key,
     get_base_url,
     get_custom_openai_headers,
@@ -212,23 +213,24 @@ async def _list_ollama(client: httpx.AsyncClient, base_url_override: str | None)
 async def _list_custom_openai(
     client: httpx.AsyncClient, api_key: str | None, base_url_override: str | None
 ) -> list[dict[str, str]]:
-    stored_url = await get_base_url("custom_openai")
-    base_url = base_url_override or stored_url
-    if not base_url:
-        raise ModelCatalogError(ERROR_NOT_CONFIGURED, "Custom OpenAI provider base URL not configured.")
-    # Stored credentials and headers belong to the stored endpoint; never send them to another host.
-    use_stored_credentials = base_url == stored_url
-    if not api_key and use_stored_credentials:
-        try:
-            api_key = await get_api_key("custom_openai")
-        except RuntimeError:
-            raise ModelCatalogError(
-                ERROR_NOT_CONFIGURED, "Stored API key for custom_openai could not be decrypted. Save it again."
-            ) from None
-    headers = dict(await get_custom_openai_headers()) if use_stored_credentials else {}
+    async with custom_openai_config_lock:
+        stored_url = await get_base_url("custom_openai")
+        base_url = (base_url_override or stored_url or "").rstrip("/")
+        if not base_url:
+            raise ModelCatalogError(ERROR_NOT_CONFIGURED, "Custom OpenAI provider base URL not configured.")
+        # Compare the same URL that will be used to list models.
+        use_stored_credentials = base_url == (stored_url or "").rstrip("/")
+        if not api_key and use_stored_credentials:
+            try:
+                api_key = await get_api_key("custom_openai")
+            except RuntimeError:
+                raise ModelCatalogError(
+                    ERROR_NOT_CONFIGURED, "Stored API key for custom_openai could not be decrypted. Save it again."
+                ) from None
+        headers = dict(await get_custom_openai_headers()) if use_stored_credentials else {}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    resp = await client.get(f"{base_url.rstrip('/')}/models", headers=headers)
+    resp = await client.get(f"{base_url}/models", headers=headers)
     if resp.status_code in (404, 405):
         raise ModelCatalogError(
             ERROR_UNSUPPORTED,

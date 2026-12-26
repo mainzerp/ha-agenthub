@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ from app.db.repository import SecretsRepository, SettingsRepository
 from app.llm import model_catalog
 from app.llm.client import _is_timeout_error
 from app.llm.providers import (
+    custom_openai_config_lock,
     get_custom_openai_headers,
     normalize_custom_openai_base_url,
     normalize_custom_openai_name,
@@ -49,6 +51,11 @@ class ProviderKeyUpdate(BaseModel):
 
 class OllamaUrlUpdate(BaseModel):
     url: str
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        return normalize_custom_openai_base_url(value)
 
 
 class ProviderTestRequest(BaseModel):
@@ -85,14 +92,14 @@ async def get_llm_provider_status():
     custom_url = await SettingsRepository.get_value("custom_openai_provider.base_url")
     for provider, secret_key in PROVIDER_SECRET_KEYS.items():
         if provider == "custom_openai":
-            configured = secret_key in stored_keys and custom_url is not None
+            configured = secret_key in stored_keys and bool(custom_url)
         else:
             configured = secret_key in stored_keys
         providers[provider] = {"configured": configured}
     # Ollama
     ollama_url = await SettingsRepository.get_value("ollama_base_url")
     providers["ollama"] = {
-        "configured": ollama_url is not None,
+        "configured": bool(ollama_url),
         "url": ollama_url,
     }
     # Custom OpenAI
@@ -112,7 +119,8 @@ async def update_llm_provider_key(payload: ProviderKeyUpdate):
     if payload.provider not in PROVIDER_SECRET_KEYS:
         raise HTTPException(status_code=400, detail=f"Unknown provider: {payload.provider}")
     secret_key = PROVIDER_SECRET_KEYS[payload.provider]
-    await store_secret(secret_key, payload.api_key)
+    async with custom_openai_config_lock if payload.provider == "custom_openai" else nullcontext():
+        await store_secret(secret_key, payload.api_key)
     return {"status": "ok", "provider": payload.provider}
 
 
@@ -140,11 +148,12 @@ async def delete_llm_provider_key(provider: str):
     """Remove a stored API key for a provider."""
     if provider not in PROVIDER_SECRET_KEYS:
         raise HTTPException(status_code=400, detail=f"Unknown provider: {provider}")
-    await delete_secret(PROVIDER_SECRET_KEYS[provider])
-    if provider == "custom_openai":
-        await SettingsRepository.delete("custom_openai_provider.name")
-        await SettingsRepository.delete("custom_openai_provider.base_url")
-        await SettingsRepository.delete("custom_openai_provider.headers")
+    async with custom_openai_config_lock if provider == "custom_openai" else nullcontext():
+        await delete_secret(PROVIDER_SECRET_KEYS[provider])
+        if provider == "custom_openai":
+            await SettingsRepository.delete("custom_openai_provider.name")
+            await SettingsRepository.delete("custom_openai_provider.base_url")
+            await SettingsRepository.delete("custom_openai_provider.headers")
     return {"status": "ok"}
 
 
@@ -176,9 +185,11 @@ def _classify_provider_exception(provider: str, exc: BaseException) -> dict[str,
 
 async def _test_custom_openai_completion(model: str, api_key: str | None) -> dict[str, Any]:
     """Fallback test for custom endpoints without ``/models``: one tiny completion."""
-    base_url = await SettingsRepository.get_value("custom_openai_provider.base_url")
-    if not api_key:
-        api_key = await _admin_pkg.retrieve_secret("custom_openai_api_key")
+    async with custom_openai_config_lock:
+        base_url = await SettingsRepository.get_value("custom_openai_provider.base_url")
+        if not api_key:
+            api_key = await _admin_pkg.retrieve_secret("custom_openai_api_key")
+        extra_headers = await get_custom_openai_headers()
     if not base_url:
         return _test_error(model_catalog.ERROR_NOT_CONFIGURED, "Custom OpenAI provider base URL not configured")
     if not api_key:
@@ -191,7 +202,6 @@ async def _test_custom_openai_completion(model: str, api_key: str | None) -> dic
         "max_tokens": 10,
         "timeout": _PROVIDER_TEST_TIMEOUT_S,
     }
-    extra_headers = await get_custom_openai_headers()
     if extra_headers:
         kwargs["extra_headers"] = extra_headers
     await asyncio.wait_for(

@@ -1,7 +1,11 @@
+import asyncio
 import json
+from contextlib import nullcontext
 
-from app.db.repository import SettingsRepository
-from app.security.encryption import retrieve_secret, store_secret
+import httpx
+
+from app.db.repository import SecretsRepository, SettingsRepository
+from app.security.encryption import delete_secret, retrieve_secret, store_secret
 from app.util.memoize import AsyncTtlCache
 
 # Maps the provider prefix (extracted from model string) to the secret key
@@ -90,6 +94,8 @@ async def get_custom_openai_headers() -> dict[str, str]:
 
 CUSTOM_OPENAI_SECRET_KEY = "custom_openai_api_key"
 CUSTOM_OPENAI_NAME_MAX_LEN = 64
+# Readers need a consistent snapshot of the URL and its credentials across separate repository calls.
+custom_openai_config_lock = asyncio.Lock()
 
 
 def normalize_custom_openai_name(value: str | None) -> str:
@@ -109,6 +115,12 @@ def normalize_custom_openai_base_url(value: str | None) -> str:
         raise ValueError("base_url is required")
     if not value.lower().startswith(("http://", "https://")):
         raise ValueError("base_url must start with http:// or https://")
+    try:
+        url = httpx.URL(value)
+    except httpx.InvalidURL as exc:
+        raise ValueError("base_url must be a valid HTTP(S) URL") from exc
+    if not url.host or any(c.isspace() for c in value) or "\\" in value:
+        raise ValueError("base_url must be a valid HTTP(S) URL with a host")
     return value
 
 
@@ -121,36 +133,44 @@ async def save_custom_openai_config(
 ) -> None:
     """Persist the custom OpenAI-compatible provider configuration.
 
-    ``name`` and ``base_url`` must already be normalized. An empty ``api_key``
-    keeps the stored key; ``extra_headers=None`` keeps the stored headers.
+    ``name`` and ``base_url`` must already be normalized. Only for the same
+    endpoint, an empty key or omitted headers preserve the corresponding credentials.
     Cache invalidation is implicit: ``store_secret`` drops the provider params
     and model catalog caches, and the settings write listeners do the same for
     the ``custom_openai_provider.*`` keys.
     """
-    if api_key:
-        await store_secret(CUSTOM_OPENAI_SECRET_KEY, api_key)
-    await SettingsRepository.set(
-        "custom_openai_provider.name",
-        name,
-        "string",
-        "llm",
-        "Custom OpenAI provider name",
-    )
-    await SettingsRepository.set(
-        "custom_openai_provider.base_url",
-        base_url,
-        "string",
-        "llm",
-        "Custom OpenAI provider base URL",
-    )
-    if extra_headers is not None:
+    async with custom_openai_config_lock:
+        old_url = await get_base_url("custom_openai")
+        if (old_url or "").rstrip("/") != base_url.rstrip("/"):
+            # Clear before switching so even a failed write cannot pair secrets with the wrong endpoint.
+            if CUSTOM_OPENAI_SECRET_KEY in await SecretsRepository.list_keys():
+                await delete_secret(CUSTOM_OPENAI_SECRET_KEY)
+            if await get_custom_openai_headers():
+                await SettingsRepository.delete("custom_openai_provider.headers")
         await SettingsRepository.set(
-            "custom_openai_provider.headers",
-            json.dumps(extra_headers),
-            "json",
+            "custom_openai_provider.name",
+            name,
+            "string",
             "llm",
-            "Custom OpenAI provider extra headers",
+            "Custom OpenAI provider name",
         )
+        await SettingsRepository.set(
+            "custom_openai_provider.base_url",
+            base_url,
+            "string",
+            "llm",
+            "Custom OpenAI provider base URL",
+        )
+        if api_key:
+            await store_secret(CUSTOM_OPENAI_SECRET_KEY, api_key)
+        if extra_headers is not None:
+            await SettingsRepository.set(
+                "custom_openai_provider.headers",
+                json.dumps(extra_headers),
+                "json",
+                "llm",
+                "Custom OpenAI provider extra headers",
+            )
 
 
 async def resolve_provider_params(model: str) -> dict:
@@ -160,15 +180,16 @@ async def resolve_provider_params(model: str) -> dict:
         return dict(cached)
     provider = extract_provider(model)
     params: dict = {}
-    api_key = await get_api_key(provider)
-    if api_key is not None:
-        params["api_key"] = api_key
-    base_url = await get_base_url(provider)
-    if base_url is not None:
-        params["api_base"] = base_url
-    if provider == "custom_openai":
-        extra_headers = await get_custom_openai_headers()
-        if extra_headers:
-            params["extra_headers"] = extra_headers
-    await _params_cache.put(model, params)
+    async with custom_openai_config_lock if provider == "custom_openai" else nullcontext():
+        api_key = await get_api_key(provider)
+        if api_key is not None:
+            params["api_key"] = api_key
+        base_url = await get_base_url(provider)
+        if base_url is not None:
+            params["api_base"] = base_url
+        if provider == "custom_openai":
+            extra_headers = await get_custom_openai_headers()
+            if extra_headers:
+                params["extra_headers"] = extra_headers
+        await _params_cache.put(model, params)
     return dict(params)

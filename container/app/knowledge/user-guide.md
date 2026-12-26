@@ -511,6 +511,7 @@ Clearing the cache is useful when behavior feels stale or an entity has changed 
 The **Settings** page at `/dashboard/settings` is a unified editor for advanced runtime settings stored in SQLite. Choose a category in the left navigation; on narrow screens the category navigation sits above the form. Provider credentials and test/save controls remain in their category. Categories include:
 
 - **LLM** -- provider keys and the custom OpenAI-compatible endpoint. **Test** lists the provider's models (no tokens are used) and reports how many are available, or the error reason such as an invalid key or an unreachable endpoint. For a custom endpoint that cannot list models, enter a **Test model** to test with one tiny completion instead.
+  Save changes to the custom connection or Ollama URL before testing. Changing the custom base URL removes the previous API key and headers. Enter any new credentials when saving. A keyless endpoint shows **URL saved**.
 - **Embedding** -- local or external embedding provider, model and dimension.
 - **Entity Matching** -- confidence threshold, top-N candidates, and the signal weights (Levenshtein, Jaro-Winkler, phonetic, alias).
 - **Cache** -- enable/disable the cache, the routing and action tiers (semantic tier and thresholds, max entries), compound-utterance bypass, and the validator configuration. The validator model dropdown uses the same live provider model list, fallback defaults, **Custom model...** entry, and stale-model warning as the Agents page.

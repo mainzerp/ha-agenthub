@@ -43,20 +43,22 @@
                         <div class="provider-row">
                             <span class="form-label m-0 fw-600" x-text="p.label"></span>
                             <div>
-                                <span x-show="providers[p.id] && providers[p.id].configured" class="badge badge-teal text-2xs"
-                                      x-text="p.id === 'ollama' ? 'Configured' : ('...' + (providers[p.id] && providers[p.id].masked_key || ''))"></span>
-                                <span x-show="!providers[p.id] || !providers[p.id].configured" class="badge text-2xs badge-danger">No key</span>
+                                <span x-show="providers[p.id] && providers[p.id].configured" class="badge badge-teal text-2xs">Configured</span>
+                                <span x-show="!providers[p.id] || !providers[p.id].configured" class="badge text-2xs badge-danger"
+                                      x-text="p.id === 'ollama' ? 'No URL' : 'No key'"></span>
                             </div>
                             <input :type="p.type" class="form-input m-0" x-model="providerKeys[p.id]" :placeholder="p.placeholder">
                             <div class="flex gap-xs flex-shrink-0">
                                 <button class="btn btn-primary btn-sm" @click="saveProviderKey(p.id)"
-                                    x-show="providerKeys[p.id]">Save</button>
-                                <button class="btn btn-secondary btn-sm" @click="testProvider(p.id)">Test</button>
+                                    x-show="p.id === 'ollama' ? ollamaEdited() : providerKeys[p.id]">Save</button>
+                                <button class="btn btn-secondary btn-sm" @click="testProvider(p.id)"
+                                        :disabled="p.id === 'ollama' && ollamaEdited()">Test</button>
                             </div>
                         </div>
                     </template>
                 </div>
                 <div class="mt-md">
+                    <p class="text-muted text-xs" x-show="ollamaEdited()">Save the Ollama URL before testing it.</p>
                     <h4 class="section-header mb-sm text-sm">Custom OpenAI-compatible Providers</h4>
                     <p class="text-muted mb-md text-sm">Add OpenAI-compatible endpoints (e.g., Kimi, DeepSeek, local vLLM).</p>
                     <div class="provider-grid">
@@ -65,6 +67,7 @@
                                 <div class="flex-between flex-wrap">
                                     <span class="form-label m-0 fw-600" x-text="cp.name || 'New Provider'"></span>
                                     <span x-show="cp.configured" class="badge badge-teal text-2xs">Configured</span>
+                                    <span x-show="cp.saved_url && !cp.configured" class="badge text-2xs">URL saved</span>
                                 </div>
                                 <div class="form-group m-0">
                                     <label class="form-label text-xs">Name</label>
@@ -73,10 +76,14 @@
                                 <div class="form-group m-0">
                                     <label class="form-label text-xs">Base URL</label>
                                     <input type="url" class="form-input m-0" x-model="cp.base_url" placeholder="https://api.example.com/v1">
+                                    <p class="text-xs" x-show="cp.saved_url && customEndpointChanged(cp)">
+                                        Changing the URL removes the saved key and headers. Enter any credentials for the new URL before saving.
+                                    </p>
                                 </div>
                                 <div class="form-group m-0">
                                     <label class="form-label text-xs">API Key</label>
-                                    <input type="password" class="form-input m-0" x-model="cp.api_key" placeholder="Leave blank to keep existing key">
+                                    <input type="password" class="form-input m-0" x-model="cp.api_key"
+                                           :placeholder="cp.configured && !customEndpointChanged(cp) ? 'Leave blank to keep existing key' : 'Optional API key'">
                                 </div>
                                 <div class="form-group m-0">
                                     <label class="form-label text-xs">Test model (optional)</label>
@@ -86,7 +93,7 @@
                                     <label class="form-label text-xs">
                                         <input type="checkbox" x-model="cp.replace_headers"> Replace stored headers on save
                                     </label>
-                                    <p class="text-xs">Unchecked preserves stored headers. Replacement overwrites all headers; no complete rows clears them.</p>
+                                    <p class="text-xs">Unchecked preserves headers for the same URL. Replacement overwrites all headers. No complete rows clears them.</p>
                                     <div class="custom-provider-headers" x-show="cp.replace_headers">
                                         <template x-for="(h, hIndex) in cp.headers" :key="hIndex">
                                             <div class="custom-provider-header-row">
@@ -100,13 +107,15 @@
                                 </div>
                                 <div class="flex gap-xs flex-wrap">
                                     <button class="btn btn-primary btn-sm" @click="saveCustomProvider(cp)">Save</button>
-                                    <button class="btn btn-secondary btn-sm" @click="testCustomProvider(cp)">Test</button>
-                                    <button class="btn btn-danger btn-sm" @click="deleteCustomProvider()">Delete</button>
+                                    <button class="btn btn-secondary btn-sm" @click="testCustomProvider(cp)" :disabled="customProviderEdited(cp)">Test</button>
+                                    <button class="btn btn-danger btn-sm" x-show="cp.saved_url" @click="deleteCustomProvider()">Delete</button>
+                                    <button class="btn btn-secondary btn-sm" x-show="!cp.saved_url" @click="customProviders = []">Cancel</button>
                                 </div>
+                                <p class="text-muted text-xs" x-show="customProviderEdited(cp)">Save connection changes before testing.</p>
                             </div>
                         </template>
                     </div>
-                    <button class="btn btn-secondary btn-sm mt-sm" @click="addCustomProvider()" x-show="customProviders.length === 0">Add Custom Provider</button>
+                    <button class="btn btn-secondary btn-sm mt-sm" @click="addCustomProvider()" x-show="providers.custom_openai && customProviders.length === 0">Add Custom Provider</button>
                 </div>
                 <div x-show="providerMessage" x-transition class="alert mt-sm" role="status" aria-live="polite" aria-atomic="true"
                      :class="providerMessageType === 'error' ? 'alert-error' : 'alert-success'"
@@ -593,29 +602,11 @@ function settingsPage() {
 
         async loadAll() {
             await Promise.all([
-                this.loadSettings(), this.loadWeights(), this.loadProviders(),
-                this.loadCustomProviders(), this.loadHaConnection(), this.loadContainerApiKey(),
-                this.loadValidatorProviders(),
+                this.loadSettings(), this.loadWeights(), this.loadProviders(true),
+                this.loadHaConnection(), this.loadContainerApiKey(),
             ]);
             this.updateCounts();
             await this.loadValidatorModels(false);
-        },
-
-        async loadValidatorProviders() {
-            try {
-                var data = await window.dashboardApi.json('/api/admin/llm-providers');
-                var providers = data.providers || {};
-                this.allProviders = Object.keys(providers);
-                this.configuredProviders = [];
-                for (var key in providers) {
-                    if (providers[key] && providers[key].configured) {
-                        this.configuredProviders.push(key);
-                    }
-                }
-            } catch (e) {
-                if (e.code === 'auth_expired') return;
-                console.error('Failed to load validator providers', e);
-            }
         },
 
         updateValidatorModel(providerChanged) {
@@ -899,43 +890,52 @@ function settingsPage() {
             setTimeout(function() { self.containerApiKeyMessage = ''; }, 6000);
         },
 
-        async loadProviders() {
+        async loadProviders(initialize) {
             try {
                 var data = await window.dashboardApi.json('/api/admin/llm-providers');
                 this.providers = data.providers;
-            } catch (e) {
-                if (e.code === 'auth_expired') return;
-                console.error('Failed to load LLM providers', e);
-            }
-        },
-
-        async loadCustomProviders() {
-            try {
-                var data = await window.dashboardApi.json('/api/admin/llm-providers');
-                var cp = data.providers && data.providers.custom_openai;
+                this.allProviders = Object.keys(data.providers);
+                this.configuredProviders = this.allProviders.filter(key => data.providers[key].configured);
+                // Refresh status after saving without replacing drafts for unrelated providers.
+                if (!initialize) return;
+                this.providerKeys.ollama = data.providers.ollama?.url || '';
+                var cp = data.providers.custom_openai;
                 this.customProviders = [];
-                if (cp && cp.configured) {
+                if (cp && cp.url) {
                     this.customProviders.push({
                         name: cp.name || '',
-                        base_url: cp.url || '',
+                        base_url: cp.url,
+                        saved_url: cp.url,
                         api_key: '',
                         model: '',
                         headers: [],
                         replace_headers: false,
-                        configured: true
+                        configured: cp.configured
                     });
                 }
             } catch (e) {
                 if (e.code === 'auth_expired') return;
-                console.error('Failed to load custom providers', e);
+                this.showProviderMessage(e.detail || 'Failed to load LLM providers.', 'error');
             }
+        },
+
+        ollamaEdited() {
+            return this.providerKeys.ollama !== (this.providers.ollama?.url || '');
+        },
+
+        customProviderEdited(cp) {
+            return !cp.saved_url || cp.base_url.trim() !== cp.saved_url || !!cp.api_key || cp.replace_headers;
+        },
+
+        customEndpointChanged(cp) {
+            return cp.base_url.trim().replace(/\/+$/, '') !== cp.saved_url.replace(/\/+$/, '');
         },
 
         async saveCustomProvider(cp) {
             try {
                 var payload = {
-                    name: cp.name,
-                    base_url: cp.base_url
+                    name: cp.name.trim(),
+                    base_url: cp.base_url.trim()
                 };
                 if (cp.api_key) payload.api_key = cp.api_key;
                 if (cp.replace_headers) {
@@ -952,11 +952,13 @@ function settingsPage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                 });
-                cp.configured = true;
+                cp.configured = !!payload.api_key || (!this.customEndpointChanged(cp) && cp.configured);
+                cp.saved_url = payload.base_url;
                 cp.api_key = '';
                 cp.headers = [];
                 cp.replace_headers = false;
                 this.invalidateProviderModels('custom_openai');
+                await this.loadProviders();
                 this.showProviderMessage('Custom provider saved.', 'success');
             } catch (e) {
                 if (e.code === 'auth_expired') return;
@@ -965,11 +967,9 @@ function settingsPage() {
         },
 
         async testCustomProvider(cp) {
+            if (this.customProviderEdited(cp)) return;
             try {
-                var payload = {
-                    provider: 'custom_openai',
-                    api_key: cp.api_key || null
-                };
+                var payload = { provider: 'custom_openai' };
                 var testModel = (cp.model || '').trim();
                 if (testModel) {
                     payload.model = testModel.indexOf('custom_openai/') === 0 ? testModel : 'custom_openai/' + testModel;
@@ -987,12 +987,14 @@ function settingsPage() {
         },
 
         async deleteCustomProvider() {
+            if (!window.confirm('Delete the saved custom provider, including its API key and headers?')) return;
             try {
                 await window.dashboardApi.request('/api/admin/llm-providers/custom_openai', {
                     method: 'DELETE',
                 });
                 this.customProviders = [];
                 this.invalidateProviderModels('custom_openai');
+                await this.loadProviders();
                 this.showProviderMessage('Custom provider deleted.', 'success');
             } catch (e) {
                 if (e.code === 'auth_expired') return;
@@ -1001,7 +1003,7 @@ function settingsPage() {
         },
 
         addCustomProvider() {
-            this.customProviders.push({ name: '', base_url: '', api_key: '', model: '', headers: [], replace_headers: false, configured: false });
+            this.customProviders.push({ name: '', base_url: '', saved_url: '', api_key: '', model: '', headers: [], replace_headers: false, configured: false });
         },
 
         async saveProviderKey(provider) {
@@ -1019,7 +1021,7 @@ function settingsPage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: body,
                 });
-                this.providerKeys[provider] = '';
+                if (provider !== 'ollama') this.providerKeys[provider] = '';
                 this.invalidateProviderModels(provider);
                 await this.loadProviders();
                 this.showProviderMessage(provider + ' saved.', 'success');
@@ -1030,8 +1032,9 @@ function settingsPage() {
         },
 
         async testProvider(provider) {
+            if (provider === 'ollama' && this.ollamaEdited()) return;
             try {
-                var key = this.providerKeys[provider] || null;
+                var key = provider === 'ollama' ? null : (this.providerKeys[provider] || null);
                 var data = await window.dashboardApi.json('/api/admin/llm-providers/test', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

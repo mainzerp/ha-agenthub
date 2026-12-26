@@ -974,7 +974,11 @@ Auth: admin session.
 | POST | `/api/admin/llm-providers/test` | Validate credentials by listing the provider's models; nothing is persisted. |
 | DELETE | `/api/admin/llm-providers/{provider}` | Delete the stored API key of `openrouter`, `groq`, `anthropic`, `cerebras` or `custom_openai` (other ids `400`); `custom_openai` also clears the custom provider name, base URL and headers. |
 
-**Custom provider semantics (PUT `/api/admin/llm-providers/custom-openai`):**
+**Custom provider semantics (PUT `/api/admin/llm-providers/custom-openai`)**
+
+The table applies when the base URL stays the same, ignoring trailing slashes.
+Changing it removes the previous key and extra headers before saving the
+new endpoint. Supply any credentials needed for the new URL in that request.
 
 | Field | Omitted/empty | Nonempty | Null/invalid |
 |------|---------------|----------|--------------|

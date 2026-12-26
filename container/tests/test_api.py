@@ -1744,6 +1744,9 @@ class TestLLMProviderAPI:
             {"name": "x" * 65},
             {"base_url": ""},
             {"base_url": "ftp://example.invalid"},
+            {"base_url": "https://"},
+            {"base_url": "https://invalid host/v1"},
+            {"base_url": "https://example.invalid:bad/v1"},
         ],
     )
     async def test_custom_provider_validation_does_not_write(self, authed_client, fields):
@@ -1784,6 +1787,24 @@ class TestLLMProviderAPI:
             "name": "Synthetic",
             "url": "https://example.invalid/v1",
         }
+
+    @pytest.mark.parametrize("replace", [False, True])
+    async def test_custom_provider_credentials_follow_only_the_same_url(self, authed_client, replace):
+        from app.llm.providers import resolve_provider_params
+
+        path = "/api/admin/llm-providers/custom-openai"
+        origin = {"name": "First", "base_url": "https://a.invalid/v1"}
+        auth = {"api_key": "old-key", "extra_headers": {"X-Token": "old-token"}}
+        assert (await authed_client.put(path, json={**origin, **auth})).status_code == 200
+        model = "custom_openai/test-endpoint"
+        assert (await resolve_provider_params(model))["api_key"] == "old-key"
+        origin["base_url"] += "/"
+        assert (await authed_client.put(path, json=origin)).status_code == 200
+        assert await resolve_provider_params(model) == {"api_base": origin["base_url"], **auth}
+        target = {"name": "Second", "base_url": "https://b.invalid/v1"}
+        replacement = {"api_key": "new-key", "extra_headers": {"X-New": "new-token"}} if replace else {}
+        assert (await authed_client.put(path, json={**target, **replacement})).status_code == 200
+        assert await resolve_provider_params(model) == {"api_base": target["base_url"], **replacement}
 
     async def test_get_llm_providers_returns_200(self, authed_client: httpx.AsyncClient):
         resp = await authed_client.get("/api/admin/llm-providers")
