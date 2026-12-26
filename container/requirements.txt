@@ -27,7 +27,7 @@ httpx==0.28.1
 
 # Data validation
 pydantic==2.14.1
-pydantic-settings==2.15.0
+pydantic-settings==2.16.4
 # JSON Schema validation (AI-task structured output; litellm caps it below 5)
 jsonschema>=4.26.0,<5.0.0
 
@@ -35,7 +35,7 @@ jsonschema>=4.26.0,<5.0.0
 mcp==2.3.0
 
 # Web search (DuckDuckGo -- zero API key)
-ddgs>=9.16.0,<10.0.0
+ddgs>=9.16.1,<10.0.0
 
 # Wikipedia search
 wikipedia>=1.4.0
@@ -58,7 +58,7 @@ langdetect==1.0.9
 # Explicit minimum pins for vulnerable transitive dependencies
 # Pillow is only needed by the standalone brand asset generator.
 filelock>=4.3.0,<5
-transformers>=5.25.0,<6
+transformers>=5.27.1,<6
 # certifi (GHSA-6q48-6c7w-9gw2 / PYSEC-2026-4320 fixed in 2026.10.19)
 certifi>=2026.10.23
 python-dotenv>=1.2.4
