@@ -1788,6 +1788,33 @@ class TestLLMProviderAPI:
             "url": "https://example.invalid/v1",
         }
 
+    async def test_general_settings_keep_custom_provider_credentials_private(self, authed_client):
+        from app.llm.providers import resolve_provider_params
+
+        provider = {
+            "name": "Local",
+            "base_url": "https://a.invalid/v1",
+            "extra_headers": {"X-Token": "synthetic-token"},
+        }
+        assert (await authed_client.put("/api/admin/llm-providers/custom-openai", json=provider)).status_code == 200
+        path = "/api/admin/settings"
+        response = await authed_client.get(path)
+        assert response.status_code == 200
+        assert "custom_openai_provider.headers" not in response.text
+        assert "synthetic-token" not in response.text
+        for key, value in [
+            ("custom_openai_provider.base_url", "https://b.invalid/v1"),
+            ("custom_openai_provider.headers", "{}"),
+        ]:
+            assert (await authed_client.put(f"{path}/{key}", json={"value": value})).status_code == 400
+            items = {"custom_openai_provider.name": "Changed", key: value}
+            assert (await authed_client.put(path, json={"items": items})).status_code == 400
+        status = (await authed_client.get("/api/admin/llm-providers")).json()
+        assert status["providers"]["custom_openai"]["name"] == "Local"
+        params = await resolve_provider_params("custom_openai/test-endpoint")
+        assert params["api_base"] == provider["base_url"]
+        assert params["extra_headers"] == provider["extra_headers"]
+
     @pytest.mark.parametrize("replace", [False, True])
     async def test_custom_provider_credentials_follow_only_the_same_url(self, authed_client, replace):
         from app.llm.providers import resolve_provider_params

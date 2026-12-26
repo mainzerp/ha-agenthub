@@ -102,6 +102,11 @@ class WakeBriefingSettingsPayload(BaseModel):
 
 def _validate_setting_value(key: str, value: str, value_type: str) -> None:
     """Validate a setting value against its stored type. Raises HTTPException on failure."""
+    if key in {"custom_openai_provider.base_url", "custom_openai_provider.headers"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Use /api/admin/llm-providers/custom-openai to update the endpoint and its credentials together",
+        )
     # COR-6: typed numeric/boolean settings must not accept the empty string,
     # otherwise the dashboard can blank out a value and silently store ""
     # which later coerces to a default in unrelated code paths.
@@ -251,10 +256,12 @@ def _invalidate_home_context_if_changed(keys: Iterable[str]) -> None:
 
 @router.get("/settings")
 async def get_settings() -> dict[str, Any]:
-    """Get all settings grouped by category."""
+    """Get settings grouped by category without exposing custom provider credentials."""
     rows = await SettingsRepository.get_all()
     grouped: dict[str, list] = {}
     for row in rows:
+        if row["key"] == "custom_openai_provider.headers":
+            continue
         cat = row.get("category", "general")
         grouped.setdefault(cat, []).append(row)
     return {"settings": grouped}

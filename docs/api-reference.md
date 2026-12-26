@@ -521,7 +521,8 @@ Accept a batch of log records shipped by the HA integration (opt-in `ship_logs` 
 
 ### GET /api/admin/settings
 
-Get all settings grouped by category.
+Get settings grouped by category. The response omits `custom_openai_provider.headers` because
+custom headers can contain credentials.
 
 **Auth:** Admin session
 
@@ -542,6 +543,9 @@ Get all settings grouped by category.
 ### PUT /api/admin/settings
 
 Update multiple settings. All keys are validated before any write.
+
+Both settings PUT routes reject `custom_openai_provider.base_url` and `custom_openai_provider.headers`
+with HTTP 400. Use `PUT /api/admin/llm-providers/custom-openai` to update the endpoint and its credentials together.
 
 **Auth:** Admin session
 
