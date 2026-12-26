@@ -11,7 +11,7 @@
             <button type="button" class="btn btn-sm btn-secondary" @click="load(section)" :disabled="busy || active !== null">Refresh</button>
         </div>
     </div>
-    <div class="page-actions gap-sm mb-md" role="group" aria-label="Memory section">
+    <div class="page-actions flex-wrap gap-sm mb-md" role="group" aria-label="Memory section">
         <template x-for="tab in tabs" :key="tab.id">
             <button type="button" class="btn btn-sm" :class="section === tab.id ? 'btn-primary' : 'btn-secondary'"
                     :aria-pressed="section === tab.id" :disabled="busy || active !== null || (tab.id !== 'household' && !personal)"
