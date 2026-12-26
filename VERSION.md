@@ -1,12 +1,36 @@
 # Version
 
-**Current Version:** 3.21.2
+**Current Version:** 3.21.3
 
 ## Recent Changes
 
-(tracking changes since 3.21.2)
+(tracking changes since 3.21.3)
 
 ## Version History
+
+### 3.21.3 (PATCH) -- dashboard navigation and provider credentials
+
+- Dashboard messages are visible again, including long errors on small
+  screens. The dashboard now initializes components and starts polling
+  once per page load (05db372, 5c07ed6).
+- The command palette supports keyboard focus, scrolling and Escape.
+  Cache actions ask for confirmation, use the selected tier and report
+  failures. The obsolete custom-agent reload command was removed because
+  saving already reloads the agents (7b28ea3, c446a8d).
+- Settings search returns to the selected category when cleared. Direct
+  links and browser history work again. Mobile menus, category tabs and
+  Memory navigation stay accessible on narrow screens (6d7eed6, 2df4af0,
+  01189c9).
+- Setup can test a custom OpenAI-compatible provider without an API key.
+  Keyless endpoints remain visible in Settings. Save changes to the custom
+  provider or Ollama connection before testing them (9242cb2, baf243a).
+- Changing the custom provider URL clears its previous API key and extra
+  headers. Re-enter credentials for the new endpoint. A trailing slash alone
+  keeps the credentials. General settings omit these headers and reject
+  writes to the custom URL and headers. API clients should use
+  `PUT /api/admin/llm-providers/custom-openai` instead (baf243a, b7b3a00).
+- Updated the Python base image, ddgs, pydantic-settings, the transformers
+  minimum, pytest-xdist, uv and the release action (#254 through #260).
 
 ### 3.21.2 (PATCH) -- better routing for spoken device choices
 
