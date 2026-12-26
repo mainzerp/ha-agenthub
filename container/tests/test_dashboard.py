@@ -1014,6 +1014,45 @@ def _run_dashboard_asset(asset: str, setup: str, assertions: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_settings_search_restores_only_the_current_category():
+    _run_dashboard_script(
+        "settings.html",
+        """
+        const assert = require('node:assert/strict');
+        const page = settingsPage();
+        const rows = new Map(page.categories.map(cat => [cat.key, {
+            textContent: cat.key === 'cache' ? 'Match threshold' : 'Other setting',
+            parentElement: {closest: () => null},
+        }]));
+        page.$root = {querySelector: selector => ({
+            querySelectorAll: groups => groups === 'h3, h4' ? [] : [rows.get(selector.split('"')[1])],
+        })};
+        page.$nextTick = () => {};
+        global.window = {location: {hash: '#agents'}};
+        const visible = () => page.categories.map(cat => cat.key).filter(key => page.categoryVisible(key));
+        page.syncCategory();
+        assert.deepEqual(visible(), ['agents']);
+        page.search = ' THRESHOLD ';
+        page.applySearch();
+        assert.deepEqual(visible(), ['cache']);
+        assert.equal(rows.get('agents').hidden, true);
+        page.search = 'missing';
+        page.applySearch();
+        assert.deepEqual(visible(), []);
+        page.search = '';
+        page.applySearch();
+        assert.deepEqual(visible(), ['agents']);
+        assert.equal(rows.get('agents').hidden, false);
+        window.location.hash = "#'cache'";
+        page.syncCategory();
+        assert.deepEqual(visible(), ['cache']);
+        window.location.hash = '';
+        page.syncCategory();
+        assert.deepEqual(visible(), ['llm']);
+        """,
+    )
+
+
 def test_assist_pipeline_timings_are_opt_in_and_keep_zero_values():
     _run_dashboard_script(
         "satellites.html",

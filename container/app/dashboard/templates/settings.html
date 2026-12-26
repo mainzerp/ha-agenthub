@@ -3,7 +3,7 @@
 {% block page_css %}<link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/pages/settings.css') }}">{% endblock %}
 {% block header_title %}Settings{% endblock %}
 {% block page_content %}
-<div x-data="settingsPage()" x-init="loadAll()">
+<div x-data="settingsPage()" x-init="loadAll()" @hashchange.window="syncCategory()">
 
     <div class="page-header">
         <div class="page-header-text">
@@ -16,14 +16,14 @@
         <div class="settings-rail">
             <div class="settings-search">
                 <input type="text" class="form-input" placeholder="Search settings..."
-                       x-model="search" @input="applySearch()">
+                       x-model="search" aria-label="Search settings">
             </div>
             <nav aria-label="Settings categories">
                 <template x-for="cat in categories" :key="cat.key">
-                    <a :href="'#\'' + cat.key + '\''"
+                    <a :href="'#' + cat.key"
                        class="settings-rail-item"
                        :class="activeCategory === cat.key ? 'active' : ''"
-                       @click.prevent="setCategory(cat.key)"
+                       @click="search = ''"
                        :aria-current="activeCategory === cat.key ? 'page' : false">
                         <span x-text="cat.label"></span>
                         <span class="settings-rail-count" x-show="cat.count > 0" x-text="cat.count"></span>
@@ -34,8 +34,11 @@
 
         <!-- Right pane -->
         <div class="settings-pane">
+            <p role="status" x-cloak x-show="search.trim() && !categories.some(cat => cat.count)">
+                No matching settings.
+            </p>
             <!-- Section 0: LLM Providers -->
-            <section data-category="llm" x-show="activeCategory === 'llm'" x-cloak>
+            <section data-category="llm" x-show="categoryVisible('llm')" x-cloak>
                 <h3 class="section-title">LLM Providers</h3>
                 <p class="text-muted mb-md text-sm">Configure API keys for LLM providers. Keys are encrypted at rest.</p>
                 <div class="provider-grid">
@@ -123,7 +126,7 @@
             </section>
 
             <!-- Section 1: Embedding -->
-            <section data-category="embedding" x-show="activeCategory === 'embedding'" x-cloak>
+            <section data-category="embedding" x-show="categoryVisible('embedding')" x-cloak>
                 <h3 class="section-title">Embedding</h3>
                 <p class="text-muted mb-md text-sm">Changes to the embedding model require a container restart; the entity index, routing cache, and session memory are re-embedded automatically.</p>
                 <div class="form-grid-2">
@@ -158,7 +161,7 @@
             </section>
 
             <!-- Section 2: Entity Matching -->
-            <section data-category="entity_matching" x-show="activeCategory === 'entity_matching'" x-cloak>
+            <section data-category="entity_matching" x-show="categoryVisible('entity_matching')" x-cloak>
                 <h3 class="section-title">Entity Matching</h3>
                 <div class="form-grid-2">
                     <div class="form-group">
@@ -185,7 +188,7 @@
             </section>
 
             <!-- Section 3: Cache -->
-            <section data-category="cache" x-show="activeCategory === 'cache'" x-cloak>
+            <section data-category="cache" x-show="categoryVisible('cache')" x-cloak>
                 <h3 class="section-title">Cache Thresholds</h3>
                 <div class="form-grid-2">
                     <div class="form-group">
@@ -299,7 +302,7 @@
             </section>
 
             <!-- Section 4: Communication -->
-            <section data-category="communication" x-show="activeCategory === 'communication'" x-cloak>
+            <section data-category="communication" x-show="categoryVisible('communication')" x-cloak>
                 <h3 class="section-title">Communication</h3>
                 <h4 class="section-header mb-sm text-sm">Home Assistant</h4>
                 <p class="text-muted mb-md text-80">REST and WebSocket traffic to your HA instance (entity sync, service calls, real-time state).</p>
@@ -388,7 +391,7 @@
             </section>
 
             <!-- Section 5: Agents -->
-            <section data-category="agents" x-show="activeCategory === 'agents'" x-cloak>
+            <section data-category="agents" x-show="categoryVisible('agents')" x-cloak>
                 <h3 class="section-title">A2A (Agent-to-Agent)</h3>
                 <div class="form-grid-2">
                     <div class="form-group">
@@ -406,7 +409,7 @@
             </section>
 
             <!-- Section 6: Home Context -->
-            <section data-category="home_context" x-show="activeCategory === 'home_context'" x-cloak>
+            <section data-category="home_context" x-show="categoryVisible('home_context')" x-cloak>
                 <h3 class="section-title">General</h3>
                 <div class="form-grid-2">
                     <div class="form-group">
@@ -438,7 +441,7 @@
             </section>
 
             <!-- Section 7: Orchestrator -->
-            <section data-category="orchestrator" x-show="activeCategory === 'orchestrator'" x-cloak>
+            <section data-category="orchestrator" x-show="categoryVisible('orchestrator')" x-cloak>
                 <h3 class="section-title">Orchestrator</h3>
                 <h4 class="section-header mb-sm text-sm">Organic Follow-up</h4>
                 <p class="text-muted mb-md text-80">After a successful voice response, a short closing question is appended with a configurable probability and the microphone is kept open for a follow-up.</p>
@@ -466,7 +469,7 @@
             </section>
 
             <!-- Section 8: Memory -->
-            <section data-category="memory" x-show="activeCategory === 'memory'" x-cloak>
+            <section data-category="memory" x-show="categoryVisible('memory')" x-cloak>
                 <h3 class="section-title">Session Memory</h3>
                 <p class="text-muted mb-md text-80">Semantic recall of past conversations. Matches are injected into the General Agent as score-annotated suggestions, never as verified facts.</p>
                 <div class="form-grid-2">
@@ -515,7 +518,7 @@
             </section>
 
             <!-- Section 9: Voice -->
-            <section data-category="voice" x-show="activeCategory === 'voice'" x-cloak>
+            <section data-category="voice" x-show="categoryVisible('voice')" x-cloak>
                 <h3 class="section-title">Voice</h3>
                 <p class="text-muted mb-md text-80">Speaker identification is configured on the Voice Profiles page. Wake words apply to utterances arriving from Home Assistant.</p>
                 <div class="form-grid-2">
@@ -594,10 +597,20 @@ function settingsPage() {
         ],
 
         init() {
-            var hash = window.location.hash.replace('#', '');
-            if (hash && this.categories.find(function(c) { return c.key === hash; })) {
-                this.activeCategory = hash;
-            }
+            this.$watch('search', () => this.applySearch());
+            this.syncCategory();
+        },
+
+        syncCategory() {
+            const hash = window.location.hash.slice(1).replace(/^'(.*)'$/, '$1');
+            this.activeCategory = this.categories.some(cat => cat.key === hash) ? hash : 'llm';
+            this.search = '';
+            this.$nextTick(() => {
+                const active = this.$root.querySelector('.settings-rail-item.active');
+                if (active && active.parentElement.scrollWidth > active.parentElement.clientWidth) {
+                    active.scrollIntoView({block: 'nearest', inline: 'nearest'});
+                }
+            });
         },
 
         async loadAll() {
@@ -605,7 +618,7 @@ function settingsPage() {
                 this.loadSettings(), this.loadWeights(), this.loadProviders(true),
                 this.loadHaConnection(), this.loadContainerApiKey(),
             ]);
-            this.updateCounts();
+            this.applySearch();
             await this.loadValidatorModels(false);
         },
 
@@ -710,36 +723,27 @@ function settingsPage() {
             return catalog ? catalog.placeholder(provider) : 'model-name';
         },
 
-        setCategory(cat) {
-            this.activeCategory = cat;
-            window.location.hash = cat;
+        categoryVisible(key) {
+            if (!this.search.trim()) return key === this.activeCategory;
+            return this.categories.some(cat => cat.key === key && cat.count > 0);
         },
 
         applySearch() {
-            var term = this.search.toLowerCase().trim();
-            var sections = document.querySelectorAll('[data-category]');
-            sections.forEach(function(sec) {
-                var rows = sec.querySelectorAll('.form-group, .provider-row, .ha-config, [data-setting]');
-                var sectionMatch = false;
-                rows.forEach(function(row) {
-                    var text = row.textContent.toLowerCase();
-                    var match = !term || text.indexOf(term) !== -1;
-                    row.style.display = match ? '' : 'none';
-                    if (match) sectionMatch = true;
-                });
-                sec.style.display = sectionMatch ? '' : 'none';
-            });
-            this.updateCounts();
-        },
-
-        updateCounts() {
-            var self = this;
-            this.categories.forEach(function(cat) {
-                var sec = document.querySelector('[data-category="' + cat.key + '"]');
-                if (!sec) { cat.count = 0; return; }
-                var visible = sec.querySelectorAll('.form-group:not([style*="display: none"]), .provider-row:not([style*="display: none"])');
-                cat.count = visible.length;
-            });
+            const term = this.search.trim().toLowerCase();
+            const groups = '.form-group, .provider-row, .custom-provider-card, .ha-config';
+            for (const cat of this.categories) {
+                const section = this.$root.querySelector('[data-category="' + cat.key + '"]');
+                const headings = Array.from(section.querySelectorAll('h3, h4'), el => el.textContent);
+                const showAll = !term || [cat.label, ...headings].some(text => text.toLowerCase().includes(term));
+                let count = 0;
+                for (const row of section.querySelectorAll(groups)) {
+                    // Keep credentials and their associated controls together.
+                    if (row.parentElement.closest(groups)) continue;
+                    row.hidden = !showAll && !row.textContent.toLowerCase().includes(term);
+                    if (!row.hidden) count++;
+                }
+                cat.count = count;
+            }
         },
 
         async loadHaConnection() {

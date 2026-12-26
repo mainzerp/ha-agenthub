@@ -1,5 +1,7 @@
 /* Page-specific styles for settings */
 
+.settings-pane [hidden] { display: none; }
+
 .settings-rail {
     display: flex;
     flex-direction: column;
