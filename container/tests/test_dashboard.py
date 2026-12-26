@@ -1198,6 +1198,35 @@ def test_dashboard_alpine_initializers_run_once():
     assert 'x-data="calendarPage()" x-init="loadAll()"' not in (templates / "calendar.html").read_text(encoding="utf-8")
 
 
+def test_palette_cache_commands_use_confirmed_tier_requests():
+    _run_dashboard_asset(
+        "components.js",
+        r"""
+        const calls = [];
+        global.document = {getElementById: () => null};
+        global.window = {
+            confirm: () => false,
+            dashboardApi: {json: async (url, opts) => {
+                calls.push([url, opts.method, JSON.parse(opts.body).tier]);
+                return {status: 'error', detail: 'Rejected'};
+            }},
+            toast: (text, kind) => {if (text !== 'Rejected' || kind !== 'error') process.exitCode = 1;}
+        };
+        """,
+        r"""
+        const assert = require('node:assert/strict');
+        const page = window.dashCommandPalette();
+        page.buildCommands();
+        const flush = page.allCommands.filter(c => c.action === 'flush');
+        page.execute(flush[0]);
+        assert.deepEqual(calls, []);
+        window.confirm = () => true;
+        flush.forEach(c => page.execute(c));
+        assert.deepEqual(calls, [null, 'routing', 'action'].map(t => ['/api/admin/cache/flush', 'POST', t]));
+        """,
+    )
+
+
 def test_dashboard_base_wires_toast_and_palette_events():
     template = (Path(__file__).parents[1] / "app/dashboard/templates/dashboard_base.html").read_text(encoding="utf-8")
     assert '@dashboard-toast.window="push($event.detail.message, $event.detail.kind)"' in template

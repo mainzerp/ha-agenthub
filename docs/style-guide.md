@@ -456,6 +456,14 @@ All shared Alpine.js factories live in `components.js` and are registered on `wi
 | `window.dashFormatBytes(n)` | Human-readable bytes | `dashFormatBytes(1024)` |
 | `window.dashTruncate(s, n)` | Truncate with ellipsis | `dashTruncate('hello world', 8)` |
 
+### Command palette
+
+The shared `dashCommandPalette()` opens a native modal dialog with Ctrl+K
+or Cmd+K. Keep focus in the search field and use `aria-activedescendant`
+for the selected option. Arrow keys move the selection into view. Escape
+closes the palette and returns focus to the previous control. Cache flush
+commands require confirmation and use the same tier payload as the Cache page.
+
 ## Activity Orb widget
 
 `<agenthub-activity-orb>` (`static/activity-orb.js`) visualizes the orchestrator (central additive point cloud with a faint nearest-neighbour web) and the seven agents it used most recently (satellites on a tilted ring, each a miniature of the central sphere in its own colour, joined to it by straight lines). It is a self-contained Custom Element: Shadow DOM, plain Canvas2D, no Alpine/HTMX/Chart.js dependency. It targets same-origin dashboard pages (cookie auth, `window.dashUrl` paths); cross-origin embedding (Home Assistant) is tracked on the roadmap. `dashboard_base.html` loads it with `defer`, so any dashboard page can use the tag.

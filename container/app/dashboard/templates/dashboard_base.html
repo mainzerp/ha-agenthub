@@ -13,9 +13,6 @@
     <link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/layout.css') }}">
     <link rel="stylesheet" href="{{ static_url(request, '/dashboard/static/css/components.css') }}">
     {% block page_css %}{% endblock %}
-    <style>
-    .cmdk-panel { max-width: calc(100vw - 2rem); width: 100%; }
-    </style>
     <script>var __dashboard = { rootPath: '{{ root_path }}', loginUrl: '{{ root_url(request, '/dashboard/login') }}' };</script>
     <script src="{{ static_url(request, '/dashboard/static/vendor/htmx/htmx-2.0.4.min.js') }}" defer></script>
     {% block page_js %}{% endblock %}
@@ -165,29 +162,28 @@
         </template>
     </div>
 
-    <!-- Command palette (Phase 5) -->
-    <div x-data="dashCommandPalette()">
-        <template x-if="open">
-            <div class="cmdk-overlay" @click="open = false">
-                <div class="cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette" @click.stop>
-                    <input type="text" class="cmdk-input" x-ref="cmdkInput" x-model="query" placeholder="Search commands..." aria-autocomplete="list" @keydown="onKeydown($event)">
-                    <div class="cmdk-results" role="listbox">
-                        <template x-for="(item, idx) in results" :key="idx">
-                            <div class="cmdk-result-item"
-                                 role="option"
-                                 :class="{ 'cmdk-result-selected': idx === selectedIndex, 'cmdk-result-hover': idx === selectedIndex }"
-                                 :aria-selected="idx === selectedIndex ? 'true' : 'false'"
-                                 @click="execute(item)"
-                                 @mouseenter="selectedIndex = idx">
-                                <span class="cmdk-result-label" x-text="item.label"></span>
-                                <span class="cmdk-result-group" x-text="item.group"></span>
-                            </div>
-                        </template>
+    <!-- Native modality keeps the page inert and restores the invoking control. -->
+    <dialog class="cmdk-panel" x-data="dashCommandPalette()" aria-label="Command palette"
+            @click.self="dismiss()" @cancel.prevent="dismiss()">
+        <div>
+            <input type="text" class="cmdk-input" x-ref="cmdkInput" x-model="query" autofocus
+                   role="combobox" aria-label="Search commands" placeholder="Search commands..."
+                   aria-controls="cmdk-results" aria-autocomplete="list" :aria-expanded="open"
+                   :aria-activedescendant="results.length ? 'cmdk-' + selectedIndex : null"
+                   @keydown="onKeydown($event)">
+            <div class="cmdk-results" id="cmdk-results" role="listbox" aria-label="Commands">
+                <template x-for="(item, idx) in results" :key="idx">
+                    <div class="cmdk-result-item" role="option" :id="'cmdk-' + idx"
+                         :aria-selected="idx === selectedIndex ? 'true' : 'false'"
+                         @click="execute(item)" @mousemove="selectedIndex = idx">
+                        <span x-text="item.label"></span>
+                        <span class="cmdk-result-group" x-text="item.group"></span>
                     </div>
-                </div>
+                </template>
             </div>
-        </template>
-    </div>
+            <p class="p-md text-muted" role="status" x-show="!results.length">No matching commands.</p>
+        </div>
+    </dialog>
 
     <!-- Nav data for JS -->
     <script type="application/json" id="dash-nav-data">

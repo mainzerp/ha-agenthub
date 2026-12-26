@@ -199,19 +199,29 @@
                 this.buildCommands();
                 this.$watch('query', function () {
                     this.selectedIndex = 0;
+                    this.revealSelection();
                 }.bind(this));
                 document.addEventListener('keydown', function (e) {
                     if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
                         e.preventDefault();
+                        if (!self.open) self.$root.showModal();
                         self.open = true;
-                        self.$nextTick(function () {
-                            var input = self.$refs.cmdkInput;
-                            if (input) input.focus();
-                        });
+                        self.$refs.cmdkInput.focus();
+                        self.revealSelection();
                     }
-                    if (e.key === 'Escape' && self.open) {
-                        self.open = false;
-                    }
+                });
+            },
+            dismiss() {
+                if (this.$root) this.$root.close();
+                this.open = false;
+                this.query = '';
+                this.selectedIndex = 0;
+            },
+            revealSelection() {
+                if (!this.$root || !this.open) return;
+                this.$nextTick(() => {
+                    const row = this.$root.querySelector('[aria-selected="true"]');
+                    if (row) row.scrollIntoView({ block: 'nearest' });
                 });
             },
             buildCommands() {
@@ -235,11 +245,10 @@
                     } catch (_) { }
                 }
                 cmds.push(
-                    { label: 'Flush all caches', group: 'Action', keywords: 'cache flush all', action: 'api', method: 'POST', url: '/api/admin/cache/flush' },
-                    { label: 'Flush routing cache', group: 'Action', keywords: 'cache flush routing', action: 'api', method: 'POST', url: '/api/admin/cache/routing/flush' },
-                    { label: 'Flush action cache', group: 'Action', keywords: 'cache flush action', action: 'api', method: 'POST', url: '/api/admin/cache/action/flush' },
+                    { label: 'Flush all caches', group: 'Action', keywords: 'cache flush all', action: 'flush', tier: null },
+                    { label: 'Flush routing cache', group: 'Action', keywords: 'cache flush routing', action: 'flush', tier: 'routing' },
+                    { label: 'Flush action cache', group: 'Action', keywords: 'cache flush action', action: 'flush', tier: 'action' },
                     { label: 'Refresh entity index', group: 'Action', keywords: 'entity index refresh', action: 'api', method: 'POST', url: '/api/admin/entity-index/refresh' },
-                    { label: 'Reload custom agents', group: 'Action', keywords: 'custom agents reload', action: 'api', method: 'POST', url: '/api/admin/custom-agents/reload' },
                     { label: 'Logout', group: 'Action', keywords: 'logout sign out', action: 'logout' }
                 );
                 this.allCommands = cmds;
@@ -259,18 +268,24 @@
             },
             onKeydown(e) {
                 if (!this.open) return;
+                if (e.key === 'Tab') {
+                    e.preventDefault();
+                    return;
+                }
                 if (e.key === 'Escape') {
                     e.preventDefault();
-                    this.open = false;
+                    this.dismiss();
                     return;
                 }
                 if (!this.results.length) return;
                 if (e.key === 'ArrowDown') {
                     e.preventDefault();
                     this.selectedIndex = Math.min(this.selectedIndex + 1, this.results.length - 1);
+                    this.revealSelection();
                 } else if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     this.selectedIndex = Math.max(this.selectedIndex - 1, 0);
+                    this.revealSelection();
                 } else if (e.key === 'Enter') {
                     e.preventDefault();
                     var cmd = this.results[this.selectedIndex];
@@ -283,14 +298,23 @@
                 } else if (cmd.action === 'logout') {
                     var form = document.querySelector('.sidebar-logout-form');
                     if (form) form.submit();
-                } else if (cmd.action === 'api') {
-                    window.dashboardApi.request(cmd.url, { method: cmd.method || 'POST' })
-                        .then(function () { window.toast(cmd.label + ' succeeded', 'success'); })
+                } else if (cmd.action === 'api' || cmd.action === 'flush') {
+                    const options = { method: 'POST' };
+                    let url = cmd.url;
+                    if (cmd.action === 'flush') {
+                        if (!window.confirm(cmd.label + '? This cannot be undone.')) return;
+                        url = '/api/admin/cache/flush';
+                        options.headers = { 'Content-Type': 'application/json' };
+                        options.body = JSON.stringify({ tier: cmd.tier });
+                    }
+                    window.dashboardApi.json(url, options)
+                        .then(function (data) {
+                            if (data.status === 'error') window.toast(data.detail || cmd.label + ' failed', 'error');
+                            else window.toast(cmd.label + ' succeeded', 'success');
+                        })
                         .catch(function (e) { window.toast(e.detail || cmd.label + ' failed', 'error'); });
                 }
-                this.open = false;
-                this.query = '';
-                this.selectedIndex = 0;
+                this.dismiss();
             }
         };
     };

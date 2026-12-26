@@ -1034,6 +1034,42 @@ input[type="range"]::-moz-range-thumb {
     border-radius: 0.75rem;
 }
 
+/* --- Command palette --- */
+.cmdk-panel {
+    margin: min(12dvh, 6rem) auto auto;
+    width: min(36rem, calc(100vw - 2rem));
+    max-height: 80dvh;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+    color: var(--text-primary);
+}
+.cmdk-panel::backdrop { background: color-mix(in srgb, var(--bg-abyss) 72%, transparent); }
+.cmdk-input {
+    width: 100%;
+    padding: var(--space-4);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--input-bg);
+    color: inherit;
+    font: inherit;
+    outline-offset: -2px;
+}
+.cmdk-input:focus-visible { outline: 2px solid var(--accent); }
+.cmdk-results { max-height: min(55dvh, 25rem); overflow-y: auto; overscroll-behavior: contain; }
+.cmdk-result-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    cursor: pointer;
+    font-size: 0.875rem;
+}
+.cmdk-result-group { color: var(--text-secondary); font-size: 0.75rem; }
+.cmdk-result-item[aria-selected="true"] { background: var(--bg-charcoal); color: var(--accent); }
+
 /* --- Toast notifications --- */
 
 .toast-container {
