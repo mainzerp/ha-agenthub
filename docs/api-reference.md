@@ -1765,4 +1765,4 @@ The setup wizard endpoints are used during initial configuration. They are not i
 | POST | `/setup/step/4` | Save LLM provider keys |
 | POST | `/setup/step/5` | Complete setup |
 | POST | `/setup/test/ha` | Test HA connection |
-| POST | `/setup/test/llm` | Test LLM provider credentials by listing its models (`openrouter`, `groq`, `ollama`, `custom_openai`; form `api_key`, optional `base_url`); returns an HTML alert, never an error status |
+| POST | `/setup/test/llm` | List models for the form's `provider`. OpenRouter and Groq require `api_key`. Ollama ignores the key. `custom_openai` requires `base_url` and accepts a blank key. Provider errors return an HTML alert. |

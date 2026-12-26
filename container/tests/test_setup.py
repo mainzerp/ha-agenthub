@@ -242,7 +242,7 @@ class TestSetupStepSubmissions:
             resp = await csrf_post(
                 setup_client,
                 "/setup/step/4",
-                {"openrouter_key": "sk-test-123", "groq_key": "", "ollama_url": ""},
+                {"openrouter_key": " sk-test-123 ", "groq_key": "  ", "ollama_url": "  "},
                 get_url="/setup/step/4",
             )
             assert resp.status_code == 303
@@ -403,8 +403,8 @@ class TestSetupStepSubmissions:
                 "/setup/step/4",
                 {
                     "openrouter_key": "",
-                    "groq_key": "gsk-test-key",
-                    "ollama_url": "http://127.0.0.1:11434",
+                    "groq_key": " gsk-test-key ",
+                    "ollama_url": " http://127.0.0.1:11434 ",
                 },
                 get_url="/setup/step/4",
             )
@@ -631,6 +631,39 @@ class TestLLMTest:
         listing.assert_awaited_once_with(
             "custom_openai", api_key="sk-custom", base_url="http://custom.local:8000/v1", use_cache=False
         )
+
+    @pytest.mark.parametrize("fields", [{"api_key": ""}, {}, {"api_key": "  "}])
+    async def test_llm_test_custom_openai_optional_key(self, setup_client: httpx.AsyncClient, fields):
+        with _patch_catalog(return_value=_catalog_result("custom_openai")) as listing:
+            resp = await self._post(
+                setup_client,
+                {"provider": "custom_openai", "base_url": " http://custom.local:8000/v1 ", **fields},
+            )
+        assert resp.status_code == 200
+        assert "alert-success" in resp.text
+        listing.assert_awaited_once_with(
+            "custom_openai", api_key=None, base_url="http://custom.local:8000/v1", use_cache=False
+        )
+
+    @pytest.mark.parametrize("url", ["", "ftp://custom.local"])
+    async def test_llm_test_custom_openai_requires_valid_url(self, setup_client: httpx.AsyncClient, url):
+        with _patch_catalog() as listing:
+            resp = await self._post(
+                setup_client, {"provider": "custom_openai", "api_key": "sk-custom", "base_url": url}
+            )
+        assert resp.status_code == 200
+        assert "alert-error" in resp.text
+        assert "base URL" in resp.text
+        listing.assert_not_awaited()
+
+    @pytest.mark.parametrize("provider", ["openrouter", "groq"])
+    async def test_llm_test_requires_hosted_key(self, setup_client: httpx.AsyncClient, provider):
+        with _patch_catalog() as listing:
+            resp = await self._post(setup_client, {"provider": provider, "api_key": ""})
+        assert resp.status_code == 200
+        assert "alert-error" in resp.text
+        assert "API key" in resp.text
+        listing.assert_not_awaited()
 
     async def test_llm_test_custom_openai_unsupported_listing(self, setup_client: httpx.AsyncClient):
         result = _catalog_result(

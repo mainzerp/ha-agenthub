@@ -193,12 +193,12 @@ An API key is auto-generated for securing communication between the HA integrati
 
 ### Step 4: LLM Provider Configuration
 
-Enter API keys for one or more LLM providers:
+Configure a provider now or select **Next** and add one later under **Settings > LLM**.
 
 - **OpenRouter API Key** -- For access to GPT-4o-mini, Claude, and other models via a unified API.
 - **Groq API Key** -- For fast inference with Llama models (used by default for the orchestrator).
 - **Ollama URL** -- For local model inference (e.g., `http://localhost:11434`).
-- **Custom OpenAI-compatible endpoint** -- Base URL and API key for any OpenAI-compatible provider.
+- **Custom OpenAI-compatible endpoint** -- Supply a base URL and a key if the endpoint requires one.
 
 Cerebras and Anthropic keys are added later under Settings > LLM in the dashboard.
 

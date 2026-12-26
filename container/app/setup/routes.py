@@ -217,6 +217,9 @@ async def save_llm_keys(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"Custom OpenAI provider: {exc}") from exc
 
+    openrouter_key = openrouter_key.strip()
+    groq_key = groq_key.strip()
+    ollama_url = ollama_url.strip()
     if openrouter_key:
         await store_secret("openrouter_api_key", openrouter_key)
     if groq_key:
@@ -293,7 +296,7 @@ async def test_ha_endpoint(ha_url: str = Form(...), ha_token: str = Form(...)):
 )
 async def test_llm_endpoint(
     provider: str = Form(...),
-    api_key: str = Form(...),
+    api_key: str = Form(""),
     base_url: str = Form(""),
 ):
     """Test an LLM provider's credentials by listing its models (never raises)."""
@@ -301,13 +304,22 @@ async def test_llm_endpoint(
         if provider not in _WIZARD_LLM_PROVIDERS:
             return HTMLResponse(f'<div class="alert alert-error">Unknown provider: {html.escape(provider)}</div>')
 
-        key: str | None = api_key
+        key = api_key.strip() or None
         url: str | None = None
         if provider == "ollama":
             key = None
-            url = base_url
+            url = base_url.strip() or None
         elif provider == "custom_openai":
-            url = base_url
+            try:
+                url = normalize_custom_openai_base_url(base_url)
+            except ValueError:
+                return HTMLResponse(
+                    '<div class="alert alert-error">Enter a valid HTTP or HTTPS base URL for the custom provider.</div>'
+                )
+        elif not key:
+            return HTMLResponse(
+                f'<div class="alert alert-error">Enter an API key to test {html.escape(provider)}.</div>'
+            )
         result = await asyncio.wait_for(
             model_catalog.list_provider_models(provider, api_key=key, base_url=url, use_cache=False),
             timeout=_LLM_TEST_TIMEOUT_S,

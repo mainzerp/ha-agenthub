@@ -20,7 +20,7 @@ On first launch, every route redirects to the setup wizard at `/setup/`. The wiz
 1. **Admin account** -- create the username and bcrypt-hashed password used to log in to the dashboard.
 2. **Home Assistant connection** -- enter the HA URL and a Long-Lived Access Token. Use the **Test Connection** button to verify connectivity.
 3. **Container API key** -- an API key is generated automatically. Copy it immediately; it is shown only once. This key is needed when you configure the HA integration.
-4. **LLM providers** -- enter API keys for OpenRouter or Groq, an Ollama URL, or a custom OpenAI-compatible endpoint (name, base URL, API key; a filled custom field requires a valid `http(s)://` base URL, and a blank name defaults to "Custom Provider"). Use the **Test** buttons (OpenRouter, Groq, custom provider); they list the provider's models (no tokens are used) and report how many are available or why the check failed. Cerebras and Anthropic keys and custom provider headers are configured later under **Settings > LLM** in the dashboard.
+4. **LLM providers** -- enter a key for OpenRouter or Groq, an Ollama URL, or a custom OpenAI-compatible endpoint. Custom endpoints require a valid HTTP or HTTPS base URL. The key is optional and a blank name defaults to "Custom Provider". **Test** lists available models without using tokens. You can skip this step and configure providers, including Cerebras, Anthropic and custom headers, under **Settings > LLM**.
 5. **Review** -- confirm the settings and complete setup. The container initializes the entity index, cache, and agents, then redirects to the dashboard.
 
 ![Login page for admin session access](screenshots/01_login_page.png)
