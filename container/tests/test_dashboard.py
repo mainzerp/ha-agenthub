@@ -1240,6 +1240,32 @@ def test_dashboard_alpine_initializers_run_once():
     assert 'x-data="calendarPage()" x-init="loadAll()"' not in (templates / "calendar.html").read_text(encoding="utf-8")
 
 
+def test_cache_page_only_reports_success_and_refreshes_after_a_successful_flush():
+    _run_dashboard_script(
+        "cache.html",
+        """
+        const assert = require('node:assert/strict');
+        const messages = [];
+        global.dashParseJsonSafe = JSON.parse;
+        global.confirm = () => true;
+        global.toast = (...args) => messages.push(args);
+        global.window = {dashboardApi: {json: async () => ({status: 'error', detail: 'Cache operation failed'})}};
+        (async () => {
+            const page = cachePage();
+            let refreshes = 0;
+            page.loadStats = page.loadEntries = () => refreshes++;
+            await page.flushCache('routing');
+            assert.deepEqual(messages, [['Cache operation failed', 'error']]);
+            assert.equal(refreshes, 0);
+            window.dashboardApi.json = async () => ({status: 'ok', flushed: 'all'});
+            await page.flushCache(null);
+            assert.deepEqual(messages[1], ['Flushed: all', 'success']);
+            assert.equal(refreshes, 2);
+        })().catch(err => { console.error(err); process.exitCode = 1; });
+        """,
+    )
+
+
 def test_palette_cache_commands_use_confirmed_tier_requests():
     _run_dashboard_asset(
         "components.js",

@@ -130,8 +130,6 @@
         <button class="btn btn-sm btn-coral" @click="flushCache(null)">Flush All</button>
     </div>
 
-    <div x-show="flushMessage" class="text-sage mb-md text-xs" x-text="flushMessage"></div>
-
     <!-- Routing tab -->
     <div x-show="activeTab === 'routing'" role="tabpanel" aria-label="Routing cache">
         <div class="card">
@@ -539,7 +537,6 @@ function cachePage() {
         page: 1,
         entryTotal: 0,
         entryPages: 1,
-        flushMessage: '',
         exportTier: 'all',
         importMode: 'merge',
         importReembed: false,
@@ -716,13 +713,17 @@ function cachePage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ tier: tier })
                 });
-                this.flushMessage = 'Flushed: ' + (data.flushed || 'unknown');
+                if (data.status !== 'ok') {
+                    toast(data.detail || 'Failed to flush cache', 'error');
+                    return;
+                }
+                toast('Flushed: ' + data.flushed, 'success');
                 this.loadStats();
                 this.loadEntries();
-                setTimeout(() => { this.flushMessage = ''; }, 3000);
             } catch (e) {
                 if (e.code === 'auth_expired') return;
                 console.error('Failed to flush cache', e);
+                toast(e.detail || 'Failed to flush cache', 'error');
             }
         },
 
