@@ -35,7 +35,7 @@ jsonschema>=4.26.0,<5.0.0
 mcp==2.3.0
 
 # Web search (DuckDuckGo -- zero API key)
-ddgs>=9.16.0,<10.0.0
+ddgs>=9.16.1,<10.0.0
 
 # Wikipedia search
 wikipedia>=1.4.0
