@@ -1,12 +1,27 @@
 # Version
 
-**Current Version:** 3.21.1
+**Current Version:** 3.21.2
 
 ## Recent Changes
 
-(tracking changes since 3.21.1)
+(tracking changes since 3.21.2)
 
 ## Version History
+
+### 3.21.2 (PATCH) -- better routing for spoken device choices
+
+Fix in 556019b
+
+- When an agent asks which device to control, the existing classifier can
+  compare a misheard reply with the device names in the spoken question.
+  The model still decides whether the reply answers it or changes the topic.
+- Both streaming and non-streaming replies retain the final spoken order.
+  Noise restores the pending choices on the same device and conversation.
+- The `classify.conversation_turns` trace span reports `offered_choice_count`
+  for pending questions. A zero count means no structured choices were sent.
+
+No additional LLM calls, cache changes, new settings or database migration
+are required. The request processing order is unchanged.
 
 ### 3.21.1 (PATCH) -- forecast dates and faster voice replies
 
