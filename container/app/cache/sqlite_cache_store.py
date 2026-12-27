@@ -385,7 +385,8 @@ class SqliteCacheStore:
         if not self._vec_available or not embedding:
             return []
         conn = self._ensure_conn()
-        with self._lock:
+        # A first search or a dimension change also writes vector metadata.
+        with self._lock, conn:
             if not self._ensure_routing_vec(conn, len(embedding)):
                 return []
             if not self._routing_vec_table_exists(conn):
@@ -506,16 +507,20 @@ class SqliteCacheStore:
             query += f" WHERE entry_id IN ({placeholders})"
             params.extend(ids)
 
-        if limit is not None:
-            query += f" LIMIT {int(limit)}"
+        if limit is not None or offset is not None:
+            query += " LIMIT ?"
+            params.append(-1 if limit is None else int(limit))
         if offset is not None:
-            query += f" OFFSET {int(offset)}"
+            query += " OFFSET ?"
+            params.append(int(offset))
 
         result: dict = {"ids": []}
         if want_documents:
             result["documents"] = []
         if want_metadatas:
             result["metadatas"] = []
+        if ids is not None and not ids:
+            return result
 
         with self._lock:
             rows = conn.execute(query, params).fetchall()
