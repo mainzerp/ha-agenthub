@@ -2,7 +2,7 @@
 """
 Local CI pipeline — cross-platform replacement for GitHub Actions.
 
-Runs the same steps as .github/workflows/ci.yml:
+Local checks (run the Chromium suite separately as described in docs/release.md):
   1. Quality   — ruff check, ruff format --check, self-docs sync,
                  dependency lock sync, pytest (container + HA)
   2. Security  — bandit, pip-audit (on the hashed lock + pinned torch)
@@ -287,7 +287,7 @@ def detect_image_name() -> str:
     return "ha-agenthub"
 
 
-def step_quality(cov_fail_under: int = 80) -> None:
+def step_quality(cov_fail_under: int | None = None) -> None:
     """Run quality checks."""
     header("STEP 1/4 — Quality")
 
@@ -336,7 +336,8 @@ def step_quality(cov_fail_under: int = 80) -> None:
     except Exception:
         warn("mypy not available or crashed")
 
-    # pytest container
+    # Leave the threshold to the container's coverage config unless explicitly overridden.
+    override = [] if cov_fail_under is None else [f"--cov-fail-under={cov_fail_under}"]
     try:
         run(
             [
@@ -351,7 +352,7 @@ def step_quality(cov_fail_under: int = 80) -> None:
                 "--cov=app",
                 "--cov-report=term-missing",
                 "--cov-report=xml:coverage.xml",
-                f"--cov-fail-under={cov_fail_under}",
+                *override,
             ],
             cwd="container",
         )
@@ -602,8 +603,7 @@ Examples:
     parser.add_argument(
         "--cov-fail-under",
         type=int,
-        default=80,
-        help="Coverage threshold (default: 80)",
+        help="Override the coverage threshold from container/pyproject.toml",
     )
     args = parser.parse_args()
 

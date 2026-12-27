@@ -28,6 +28,12 @@ All required:
 - Verification passes: the full gate `python scripts/ci.py` (commands in `AGENTS.md`, Tool paths).
 - Docs closeout done.
 
+## Coverage
+
+The container suite must cover at least 90% of the Python lines in `container/app`.
+Both local CI scripts and GitHub use `[tool.coverage.report]` in `container/pyproject.toml`.
+The HA bridge tests and browser tests run separately and do not contribute to this percentage.
+
 ## Dashboard browser tests
 
 The GitHub quality job also runs Chromium on pull requests, main and release tags.

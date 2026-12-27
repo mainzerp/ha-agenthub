@@ -4,6 +4,15 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-27 — Use one coverage threshold and test dashboard interactions separately
+
+The two CI scripts could disagree on the same Python test run because
+each supplied a different threshold. Let the container coverage configuration
+own the threshold and keep the new 90% baseline reproducible across runners.
+Run Chromium separately so keyboard, focus and layout regressions fail CI
+without requiring a browser for ordinary Python tests or changing their metric.
+See [release verification](../docs/release.md#coverage).
+
 ## 2026-12-26 — Let the classifier compare spoken choices
 
 A misheard device choice can resemble a new request before the device
@@ -705,7 +714,7 @@ Decisions taken while adapting `AGENTS.md` and creating `brain/`:
   Tag `vX.Y.Z` triggers the release pipeline.
 - **Verification gate:** `ruff check` + `ruff format --check` on `container/`
   and `custom_components/` must pass; `pytest` suites in `container/` and
-  `custom_components/tests/` must pass (coverage gate 80). `mypy` is report-only,
+  `custom_components/tests/` must pass (coverage threshold updated 2026-12-27). `mypy` is report-only,
   non-blocking — an observed standing convention, not a target to silently
   tighten. `python scripts/ci.py` runs the full local gate.
 - **Doc map:** `docs/README.md` created as the doc index; ownership table lives
