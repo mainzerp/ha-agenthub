@@ -6,7 +6,7 @@ import contextlib
 import json
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
 from inspect import getattr_static
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -241,7 +241,7 @@ async def _build_alarm_recurrence_patch(
     if not isinstance(payload_dict, dict):
         payload_dict = {}
 
-    current_recurrence = payload_dict.get("recurrence") if isinstance(payload_dict.get("recurrence"), dict) else {}
+    current_recurrence = payload_dict["recurrence"] if isinstance(payload_dict.get("recurrence"), dict) else {}
     timezone_name = str(current_recurrence.get("timezone") or payload_dict.get("timezone") or "").strip()
     if not timezone_name:
         timezone_name = "UTC"
@@ -254,7 +254,7 @@ async def _build_alarm_recurrence_patch(
                 home_context = await home_context_provider.get(ha_client)
                 timezone_name = getattr(home_context, "timezone", "UTC") or "UTC"
 
-    tzinfo = parse_zone(timezone_name)
+    tzinfo: ZoneInfo | timezone | None = parse_zone(timezone_name)
     if tzinfo is None:
         tzinfo = UTC
         timezone_name = "UTC"
