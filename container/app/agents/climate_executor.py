@@ -882,6 +882,7 @@ async def _query_weather(
         _validate_domain,
         agent_id=agent_id,
         entity_index=entity_index,
+        allowed_domains=_WEATHER_DOMAINS,
     )
     if entity_id_direct:
         entity_id = entity_id_direct
@@ -1034,6 +1035,7 @@ async def _query_weather_forecast(
         _validate_domain,
         agent_id=agent_id,
         entity_index=entity_index,
+        allowed_domains=_WEATHER_DOMAINS,
     )
     if entity_id_direct:
         entity_id = entity_id_direct

@@ -181,6 +181,16 @@ async def test_weather_discovery_fails_closed_on_index_or_visibility_error(ha, m
     ha.call_service.assert_not_awaited()
 
 
+@pytest.mark.parametrize("action", ["query_weather", "query_weather_forecast"])
+async def test_weather_rejects_a_direct_fan_id_before_contacting_the_device(ha, action):
+    ha.get_states.return_value = [make_entity_state("fan.desk", state="on")]
+    result = await execute_climate_action({"action": action, "entity_id": "fan.desk"}, ha, None, None)
+
+    ha.get_state.assert_not_awaited()
+    ha.call_service.assert_not_awaited()
+    assert not result["success"] and result["entity_id"] is None
+
+
 async def test_forecast_filters_undated_rows_before_speech_and_display(ha):
     ha.call_service.return_value = {
         "weather.home": [
