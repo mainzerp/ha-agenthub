@@ -27,3 +27,17 @@ All required:
   (generated notes are a start, not a substitute).
 - Verification passes: the full gate `python scripts/ci.py` (commands in `AGENTS.md`, Tool paths).
 - Docs closeout done.
+
+## Dashboard browser tests
+
+The GitHub quality job also runs Chromium on pull requests, main and release tags.
+The suite uses the test ASGI application, a temporary database and intercepted browser
+requests. It needs no running container, Home Assistant connection or credentials.
+Run it separately from the Python coverage suite with the development dependencies installed.
+
+```sh
+cd container
+python -m pip install -r requirements-browser.txt
+python -m playwright install chromium --only-shell
+python -m pytest tests/browser/dashboard.py -q
+```

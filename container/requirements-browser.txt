@@ -1,0 +1,2 @@
+# Optional local dependencies for the dashboard suite, in addition to requirements-dev.txt.
+playwright==1.66.1
