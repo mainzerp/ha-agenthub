@@ -203,8 +203,8 @@ async def _resolve_todo_target(
     return str(entity_id), str(friendly_name or entity_id)
 
 
-async def _get_todo_items(ha_client: Any, entity_id: str) -> list[dict[str, Any]]:
-    """Fetch items from a todo entity via todo.get_items with return_response."""
+async def _get_todo_items(ha_client: Any, entity_id: str) -> list[dict[str, Any]] | None:
+    """Return the requested list's items, or None when the read cannot be trusted."""
     try:
         result = await ha_client.call_service(
             "todo",
@@ -217,26 +217,20 @@ async def _get_todo_items(ha_client: Any, entity_id: str) -> list[dict[str, Any]
         raise
     except Exception as exc:
         logger.warning("todo.get_items failed for %s: %s", entity_id, exc)
-        return []
+        return None
 
     if not isinstance(result, dict):
-        return []
+        return None
 
-    # HA returns response keyed by entity_id
-    entry = result.get(entity_id) or result.get("response", {}).get(entity_id)
-    if isinstance(entry, dict):
-        items = entry.get("items", [])
-        if isinstance(items, list):
-            return items
-
-    # Fallback: try to find items anywhere in the response
-    for value in result.values():
-        if isinstance(value, dict) and isinstance(value.get("items"), list):
-            return value["items"]
-        if isinstance(value, list):
-            return value
-
-    return []
+    # Support the direct and wrapped HA responses without borrowing another list's items.
+    payload = result.get("response", result)
+    if not isinstance(payload, dict):
+        return None
+    entry = payload.get(entity_id, payload.get("result", payload))
+    items = entry.get("items") if isinstance(entry, dict) else entry
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return None
+    return items
 
 
 def _normalize(text: Any) -> str:
@@ -315,6 +309,8 @@ async def _list_items(
     entity_id, friendly_name = target
 
     items = await _get_todo_items(ha_client, entity_id)
+    if items is None:
+        return _result(False, f"Could not read {friendly_name}.", entity_id)
     if not items:
         return _result(True, f"{friendly_name} is empty.", entity_id)
 
@@ -449,6 +445,8 @@ async def _complete_item(
     entity_id, friendly_name = target
 
     items = await _get_todo_items(ha_client, entity_id)
+    if items is None:
+        return _result(False, f"Could not read {friendly_name}.", entity_id)
     open_items = [item for item in items if item.get("status") != "completed"]
 
     # Support multiple items separated by commas
@@ -509,6 +507,8 @@ async def _remove_item(
     entity_id, friendly_name = target
 
     items = await _get_todo_items(ha_client, entity_id)
+    if items is None:
+        return _result(False, f"Could not read {friendly_name}.", entity_id)
 
     # Support multiple items separated by commas
     queries = [s.strip() for s in item_text.split(",") if s.strip()]
@@ -558,6 +558,8 @@ async def _clear_completed(
     entity_id, friendly_name = target
 
     items = await _get_todo_items(ha_client, entity_id)
+    if items is None:
+        return _result(False, f"Could not read {friendly_name}.", entity_id)
     completed_items = [item for item in items if item.get("status") == "completed"]
 
     if not completed_items:

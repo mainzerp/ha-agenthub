@@ -79,11 +79,24 @@ async def test_normalizes_todo_service_envelopes(todo, response):
     assert todo.ha.call_service.await_args_list == [_READ]
 
 
-@pytest.mark.parametrize("response", [None, {"result": {"items": "unknown"}}, OSError("offline")])
-async def test_missing_or_unreadable_items_never_trigger_a_removal(todo, response):
+@pytest.mark.parametrize("action", ["list_items", "remove_item", "complete_item", "clear_completed"])
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {"result": {"items": "unknown"}},
+        OSError("offline"),
+        {"response": None},
+        {"todo.other": {"items": [_MILK]}},
+        {_LIST: {"items": [None]}},
+        {"changed_states": []},
+    ],
+)
+async def test_failed_reads_are_never_reported_as_empty_and_cannot_trigger_writes(todo, response, action):
     todo.ha.call_service.side_effect = [response]
-    result = await todo.execute("remove_item", "Milk")
+    result = await todo.execute(action, "Milk")
     assert not result["success"] and result["cacheable"] is False
+    assert "read" in result["speech"].lower()
     assert todo.ha.call_service.await_args_list == [_READ]
 
 
