@@ -30,8 +30,12 @@ All required:
 
 ## Coverage
 
-The container suite must cover at least 90% of the Python lines in `container/app`.
-Both local CI scripts and GitHub use `[tool.coverage.report]` in `container/pyproject.toml`.
+The container suite must cover at least 95% of the measured Python lines in `container/app`.
+Both local CI scripts and GitHub run the same check as `python scripts/ci.py --container-tests`.
+The runner distributes whole test files across pytest workers with `--dist=loadfile`.
+The check uses the exact line counts from `container/coverage.xml` and the minimum from
+`[tool.coverage.report]` in `container/pyproject.toml`. Branch coverage is reported separately.
+The combined percentage in pytest's table includes branches and may be lower than the line minimum.
 The HA bridge tests and browser tests run separately and do not contribute to this percentage.
 
 ## Dashboard browser tests

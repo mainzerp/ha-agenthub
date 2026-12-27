@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # Colors for terminal output
@@ -287,6 +289,65 @@ def detect_image_name() -> str:
     return "ha-agenthub"
 
 
+def check_coverage(report: Path, minimum: int) -> None:
+    """Keep the line gate independent of the additional branch measurement."""
+    root = ET.parse(report).getroot()
+    lines = int(root.attrib["lines-valid"])
+    covered = int(root.attrib["lines-covered"])
+    branches = int(root.attrib["branches-valid"])
+    taken = int(root.attrib["branches-covered"])
+    if (
+        lines <= 0
+        or branches <= 0
+        or not 0 <= covered <= lines
+        or not 0 <= taken <= branches
+    ):
+        sys.exit("Invalid or missing line/branch coverage data")
+    print(
+        f"Line coverage: {covered}/{lines} ({100 * covered / lines:.2f}%, required {minimum}%)"
+    )
+    print(f"Branch coverage: {taken}/{branches} ({100 * taken / branches:.2f}%)")
+    if covered * 100 < minimum * lines:
+        sys.exit("Line coverage is below the required minimum")
+
+
+def step_container_tests(cov_fail_under: int | None = None) -> None:
+    """Run pytest once and check its actual line counts instead of the combined score."""
+    if cov_fail_under is None:
+        with Path("container/pyproject.toml").open("rb") as config:
+            cov_fail_under = tomllib.load(config)["tool"]["coverage"]["report"][
+                "fail_under"
+            ]
+    report = Path("container/coverage.xml")
+    report.unlink(missing_ok=True)
+    try:
+        run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "tests/",
+                "-n",
+                "auto",
+                "--dist=loadfile",
+                "-q",
+                "--tb=short",
+                "--cov=app",
+                "--cov-branch",
+                "--cov-report=term-missing",
+                f"--cov-report=xml:{report.name}",
+                # pytest-cov applies this to lines and branches combined.
+                "--cov-fail-under=0",
+            ],
+            cwd="container",
+        )
+    except subprocess.CalledProcessError:
+        fail("container pytest")
+        sys.exit(1)
+    check_coverage(report, cov_fail_under)
+    ok("container pytest")
+
+
 def step_quality(cov_fail_under: int | None = None) -> None:
     """Run quality checks."""
     header("STEP 1/4 — Quality")
@@ -336,30 +397,7 @@ def step_quality(cov_fail_under: int | None = None) -> None:
     except Exception:
         warn("mypy not available or crashed")
 
-    # Leave the threshold to the container's coverage config unless explicitly overridden.
-    override = [] if cov_fail_under is None else [f"--cov-fail-under={cov_fail_under}"]
-    try:
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "tests/",
-                "-n",
-                "auto",
-                "-q",
-                "--tb=short",
-                "--cov=app",
-                "--cov-report=term-missing",
-                "--cov-report=xml:coverage.xml",
-                *override,
-            ],
-            cwd="container",
-        )
-        ok("container pytest")
-    except subprocess.CalledProcessError:
-        fail("container pytest")
-        sys.exit(1)
+    step_container_tests(cov_fail_under)
 
     # pytest HA
     try:
@@ -589,13 +627,18 @@ Examples:
     parser.add_argument(
         "--no-cache", action="store_true", help="Build docker image without cache"
     )
-    lock_group = parser.add_mutually_exclusive_group()
-    lock_group.add_argument(
+    single_step = parser.add_mutually_exclusive_group()
+    single_step.add_argument(
+        "--container-tests",
+        action="store_true",
+        help="Only run the container tests and report line and branch coverage",
+    )
+    single_step.add_argument(
         "--check-lock",
         action="store_true",
         help=f"Only verify that {LOCK_FILE} is in sync, then exit",
     )
-    lock_group.add_argument(
+    single_step.add_argument(
         "--update-lock",
         action="store_true",
         help=f"Only regenerate {LOCK_FILE} (needs uv), then exit",
@@ -606,6 +649,10 @@ Examples:
         help="Override the coverage threshold from container/pyproject.toml",
     )
     args = parser.parse_args()
+
+    if args.container_tests:
+        step_container_tests(args.cov_fail_under)
+        return
 
     if args.check_lock or args.update_lock:
         step_lock(update=args.update_lock)

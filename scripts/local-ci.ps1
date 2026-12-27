@@ -136,20 +136,13 @@ if (-not $SkipQuality) {
     Step-Footer $true "dependency lock"
 
     # pytest container
-    Write-Host "`n>>> pytest container/tests/ -n auto -q --tb=short --cov=app --cov-report=term-missing" -ForegroundColor Yellow
-    Push-Location container
-    try {
-        python -m pytest tests/ -n auto -q --tb=short --cov=app --cov-report=term-missing
-        if ($LASTEXITCODE -ne 0) {
-            throw "Container tests or coverage check failed"
-        }
-        Step-Footer $true "container pytest"
-    } catch {
+    Write-Host "`n>>> python scripts/ci.py --container-tests" -ForegroundColor Yellow
+    python scripts/ci.py --container-tests
+    if ($LASTEXITCODE -ne 0) {
         Step-Footer $false "container pytest"
-        Pop-Location
         exit 1
     }
-    Pop-Location
+    Step-Footer $true "container pytest"
 
     # pytest HA
     Write-Host "`n>>> pytest custom_components/tests/ -v --tb=short" -ForegroundColor Yellow

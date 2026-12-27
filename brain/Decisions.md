@@ -4,11 +4,27 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-27 — Schedule container tests by file
+
+Two Windows runs using per-test scheduling lost a worker during the
+confirmed voice recording test, which also discarded that worker's
+coverage. The voice suite passed in isolation and full runs completed
+when each file stayed on one worker. Use file scheduling for coverage
+runs while retaining parallelism and the existing timeouts.
+
+## 2026-12-27 — Measure branches separately from the line coverage gate
+
+The expanded suite covered over 95% of measured lines and 90% of branches.
+Use 95% as the line minimum. Combining both metrics would change the meaning
+of the existing gate and hide which one regressed. Report branch coverage
+alongside the line count from the same run so missed decisions are visible.
+See [release verification](../docs/release.md#coverage).
+
 ## 2026-12-27 — Use one coverage threshold and test dashboard interactions separately
 
 The two CI scripts could disagree on the same Python test run because
 each supplied a different threshold. Let the container coverage configuration
-own the threshold and keep the new 90% baseline reproducible across runners.
+own the threshold and keep the baseline reproducible across runners.
 Run Chromium separately so keyboard, focus and layout regressions fail CI
 without requiring a browser for ordinary Python tests or changing their metric.
 See [release verification](../docs/release.md#coverage).
