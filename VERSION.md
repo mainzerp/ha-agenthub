@@ -1,12 +1,34 @@
 # Version
 
-**Current Version:** 3.21.3
+**Current Version:** 3.21.4
 
 ## Recent Changes
 
-(tracking changes since 3.21.3)
+(tracking changes since 3.21.4)
 
 ## Version History
+
+### 3.21.4 (PATCH) -- reliable alarms, todo lists and cache updates
+
+- Editing a recurring alarm now tolerates malformed saved metadata. If the
+  stored time zone is invalid, the alarm uses UTC for both the time and
+  the zone label (6a75e6d, 061d425).
+- A failed Home Assistant todo read now reports an error. It cannot make
+  a list appear empty or select items from another list for completion
+  or removal (57691e4).
+- Current weather and forecast requests with explicit entity IDs only
+  accept weather entities (60f995f).
+- Failed vector replacements preserve the previous entries. The first
+  semantic routing search no longer blocks later cache updates. Empty ID
+  filters return no rows, and both stores support an offset without a
+  page limit (778f6b7, 800decd).
+- A failed settings write no longer leaves a plugin marked as loaded.
+  Plugins enabled from saved paths can be disabled and enabled again
+  without losing their file location (dccf741).
+- Added Chromium regression tests for the dashboard and expanded backend
+  tests for voice, device actions, reminders and recovery. CI now enforces
+  95% Python line coverage and reports branch coverage separately
+  (832d6b4, fae9342, 0d013d5, 3654c04, 0901fe8).
 
 ### 3.21.3 (PATCH) -- dashboard navigation and provider credentials
 
