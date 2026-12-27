@@ -118,18 +118,19 @@ class VectorStore:
         if self._conn is None:
             return
         vec_t, meta_t, idx = self._table_names(collection_name)
-        cur = self._conn.cursor()
-        cur.execute(
-            f"CREATE VIRTUAL TABLE IF NOT EXISTS {vec_t} USING vec0("
-            f"embedding float[{self._dim}] distance_metric=cosine)"
-        )
-        cur.execute(
-            f"CREATE TABLE IF NOT EXISTS {meta_t}("
-            f"entity_id TEXT PRIMARY KEY, vec_rowid INTEGER NOT NULL, "
-            f"document TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT '{{}}')"
-        )
-        cur.execute(f"CREATE INDEX IF NOT EXISTS {idx} ON {meta_t}(vec_rowid)")
-        self._conn.commit()
+        # A concurrent reader must not commit another worker's in-flight replacement.
+        with self._lock, self._conn:
+            cur = self._conn.cursor()
+            cur.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS {vec_t} USING vec0("
+                f"embedding float[{self._dim}] distance_metric=cosine)"
+            )
+            cur.execute(
+                f"CREATE TABLE IF NOT EXISTS {meta_t}("
+                f"entity_id TEXT PRIMARY KEY, vec_rowid INTEGER NOT NULL, "
+                f"document TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT '{{}}')"
+            )
+            cur.execute(f"CREATE INDEX IF NOT EXISTS {idx} ON {meta_t}(vec_rowid)")
 
     def _delete_legacy_response_collection(self) -> None:
         """Drop the obsolete v3 response cache tables if present (idempotent)."""
@@ -285,7 +286,8 @@ class VectorStore:
         if embeddings is None:
             embeddings = self._embed_sync(docs)
 
-        with self._lock:
+        # Roll back the entire batch if a vector or its metadata cannot be stored.
+        with self._lock, self._conn:
             cur = self._conn.cursor()
             for eid, emb, doc, meta in zip(ids, embeddings, docs, metas, strict=False):
                 meta_json = json.dumps(meta, ensure_ascii=False)
@@ -305,7 +307,6 @@ class VectorStore:
                         f"INSERT INTO {meta_t}(entity_id, vec_rowid, document, metadata) VALUES (?, ?, ?, ?)",
                         (eid, new_rowid, doc, meta_json),
                     )
-            self._conn.commit()
 
     def query(
         self,
@@ -521,10 +522,13 @@ class VectorStore:
             sql += f" WHERE entity_id IN ({placeholders})"
             params.extend(ids)
         sql += " ORDER BY entity_id"
-        if limit is not None:
-            sql += f" LIMIT {int(limit)}"
+        if limit is not None or offset:
+            # SQLite requires a LIMIT before OFFSET. A negative limit is unbounded.
+            sql += " LIMIT ?"
+            params.append(-1 if limit is None else int(limit))
         if offset:
-            sql += f" OFFSET {int(offset)}"
+            sql += " OFFSET ?"
+            params.append(int(offset))
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         for eid, doc, meta_json in rows:

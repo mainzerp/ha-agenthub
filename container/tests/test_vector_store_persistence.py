@@ -119,6 +119,28 @@ async def test_wrong_dimension_on_insert_and_query_leaves_other_entities_searcha
     assert await store.aquery(INDEX, query_texts=["hall"], include=[]) == {"ids": [["switch.hall"]]}
 
 
+async def test_failed_batch_replacement_preserves_search_and_original_documents(store):
+    await store.aadd(INDEX, ids=["light.main"], documents=["kitchen"], metadatas=[{"room": "kitchen"}])
+    with pytest.raises(sqlite3.OperationalError, match=r"(?i)dimension"):
+        await store.aupsert(
+            INDEX,
+            ids=["switch.hall", "light.main"],
+            documents=["hall", "garage"],
+            embeddings=[[0.0, 1.0], [1.0, 0.0, 0.0]],
+        )
+    result = await store.aquery(INDEX, query_texts=["kitchen"])
+    assert result["ids"] == [["light.main"]]
+    assert result["documents"] == [["kitchen"]]
+    assert result["metadatas"] == [[{"room": "kitchen"}]]
+    assert await store.acount(INDEX) == 1
+
+
+async def test_offset_without_limit_returns_all_remaining_ids_in_order(store):
+    await store.aadd(INDEX, ids=["light.main", "light.hall", "light.garage"], documents=["kitchen", "hall", "garage"])
+    assert await store.aget(INDEX, offset=1, include=[]) == {"ids": ["light.hall", "light.main"]}
+    assert await store.aget(INDEX, offset=3, include=[]) == {"ids": []}
+
+
 def test_read_only_store_rejects_mutations_without_losing_metadata_or_vectors(store):
     store.add(INDEX, ids=["light.hall"], documents=["hall"], metadatas=[{"state": "on"}])
     store._conn.execute("PRAGMA query_only = ON")
