@@ -6,7 +6,7 @@ import contextlib
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from inspect import getattr_static
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -238,6 +238,8 @@ async def _build_alarm_recurrence_patch(
         payload_dict = json.loads(row.get("payload_json") or "{}")
     except json.JSONDecodeError:
         payload_dict = {}
+    if not isinstance(payload_dict, dict):
+        payload_dict = {}
 
     current_recurrence = payload_dict.get("recurrence") if isinstance(payload_dict.get("recurrence"), dict) else {}
     timezone_name = str(current_recurrence.get("timezone") or payload_dict.get("timezone") or "").strip()
@@ -252,20 +254,15 @@ async def _build_alarm_recurrence_patch(
                 home_context = await home_context_provider.get(ha_client)
                 timezone_name = getattr(home_context, "timezone", "UTC") or "UTC"
 
-    tzinfo = None
-    try:
-        tzinfo = ZoneInfo(timezone_name)
-    except (KeyError, TypeError):
+    tzinfo = parse_zone(timezone_name)
+    if tzinfo is None:
+        tzinfo = UTC
         timezone_name = "UTC"
 
     fires_at_epoch = int(payload.fires_at or row.get("fires_at") or 0)
     if fires_at_epoch <= 0:
         raise HTTPException(status_code=422, detail="fires_at is required to build recurring alarm metadata")
-    local_dt = (
-        datetime.fromtimestamp(fires_at_epoch, tz=tzinfo)
-        if tzinfo is not None
-        else datetime.fromtimestamp(fires_at_epoch)
-    )
+    local_dt = datetime.fromtimestamp(fires_at_epoch, tz=tzinfo)
 
     recurrence = payload.recurrence.to_runtime_dict()
     recurrence["anchor_time"] = local_dt.strftime("%H:%M:%S")
