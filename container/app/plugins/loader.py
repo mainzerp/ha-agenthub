@@ -199,7 +199,6 @@ class PluginLoader:
                 if plugin_cls is None:
                     return False
                 instance = plugin_cls()
-                self._loaded[name] = instance
 
                 await PluginRepository.upsert(
                     name=name,
@@ -208,6 +207,8 @@ class PluginLoader:
                     description=instance.description,
                     enabled=1,
                 )
+                self._file_map[name] = file_path
+                self._loaded[name] = instance
 
                 # Run lifecycle phases for the newly enabled plugin
                 for phase in (LifecyclePhase.CONFIGURE, LifecyclePhase.STARTUP, LifecyclePhase.READY):
