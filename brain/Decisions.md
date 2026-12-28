@@ -4,6 +4,14 @@ Decision rationale, so decisions stay made. Newest first. Binding architecture
 rules live in `docs/project/prime-directives.md` — this file records choices,
 not copies of rules.
 
+## 2026-12-28 — tooling: Gortex covers the whole code workflow, for subagents too
+
+- **Main session and subagents use Gortex for changes, checks, reviews and symbol-bound memory, no longer for
+  navigation only.** The owner wants every Gortex function used. The rules and the brief to paste into child prompts
+  live in `AGENTS.md` (Code intelligence).
+- **Worktrees under `.claude/worktrees/` are served as their own view.** The earlier rule said Gortex answers them
+  from the `main` graph; a query with the worktree's `view` now returns that worktree exactly, once its view is built.
+
 ## 2026-12-27 — Schedule container tests by file
 
 Two Windows runs using per-test scheduling lost a worker during the

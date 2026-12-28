@@ -34,12 +34,14 @@ The main session plans, decides, talks to the user and reviews results. Delegate
 than a few file reads: search and exploration, research, bulk or mechanical edits, self-contained implementation,
 builds and verification.
 
-- Write a standalone prompt: goal, absolute paths, constraints, output format, how to verify. Children inherit
-  nothing: state the Gortex rule (paste the block under "Code exploration"), English-only code and no emojis, the
-  prime directives (`docs/project/prime-directives.md`) for code changes, and never touching the live instance.
-  Subagents navigate with Gortex like the main session; a child that greps or globs indexed source has not
-  followed its brief. Where the harness offers them, prefer the Gortex-only agent types (`gortex-search` for
-  locating code and tracing paths, `gortex-impact` for blast radius) for exploration.
+- Write a standalone brief: goal, absolute paths, constraints, output format, how to verify. Assume children inherit
+  nothing: paste the Gortex brief from "Code intelligence (Gortex)" into every brief that touches code, and state
+  English-only code and no emojis, the prime directives (`docs/project/prime-directives.md`) for code changes, and
+  never touching the live instance. A child that greps or globs indexed source has not followed its brief. Never tell
+  an agent that Gortex does not serve its worktree.
+- Give each agent a type that can call the Gortex tools its job needs. Read-only types such as `gortex-search`
+  (locate, trace) and `gortex-impact` (blast radius, tests) fit exploration where the harness offers them; an
+  implementer also needs `edit`, `refactor` and `remember`, a reviewer `review` and `pr`.
 - One job per agent. Run independent agents in parallel (one message, several calls) whenever the work splits; do
   not redo a running agent's work.
 - Pick the model by job: exploration and search `haiku`; planning and design `opus`; implementation `sonnet` for
@@ -50,36 +52,85 @@ builds and verification.
 - Images: if the active model cannot read one, delegate to a vision-capable child with the image paths and the exact
   question, and require it to state uncertainty instead of inventing detail. Never guess from file names.
 
-## Code exploration (Gortex)
+## Code intelligence (Gortex)
 
-Navigate code with the Gortex MCP server (`mcp__gortex__*`: `search`, `explore`, `read`, `relations`, `trace`,
-`analyze`, `change`, `recall`, `workspace`, `capabilities`, `response`) instead of `grep`/`glob`/`read` sweeps.
-`capabilities` and `gortex guide` document the tools. Gortex is set up machine-wide (MCP server and hooks in the user
-config, hooks in `enrich` mode); the repo holds no Gortex files, so never run `gortex install` or `gortex init` here.
+The main session and all subagents use the Gortex MCP server (`mcp__gortex__*`) for the whole code workflow, not only
+for navigation. It replaces `grep`/`glob`/`read` sweeps, their shell equivalents (`sed`, `cat`, `Get-Content`) and
+native edits on indexed source. Gortex is set up machine-wide (MCP server and hooks at user level, hooks in `enrich`
+mode); the repo holds no Gortex files, so never run `gortex install` or `gortex init` here.
 
 - Symbol ids look like `ha-agenthub/<path>::<Symbol>`, for example
   `ha-agenthub/container/app/entity/deterministic_resolver.py::resolve_entity_deterministic_first`.
-- The daemon watches the filesystem: no `register_edit`, no manual re-index after edits, new modules, renames or
-  moves. If a query says the daemon is not reachable or does not track the repo:
-  `gortex daemon start --detach`, then `gortex track "F:\Github\ha-agenthub"`.
-- `Read` only the file you are about to edit.
-- Index coverage: `container/app`, `container/tests`, `custom_components`, `scripts` (Python, plus the dashboard
-  JS, Jinja `.html` and CSS under `container/app/dashboard/` and the orb card JS), `docs/`, `brain/`,
-  `.agents/skills/`, `.github/workflows/` and the root files. Known gap: vendored assets under
-  `container/app/dashboard/static/vendor/` (JS, CSS, README) are not indexed; read them directly when needed.
+- The daemon watches the filesystem: edits, new modules, renames and moves are indexed by themselves. If a query says
+  the daemon is not reachable or does not track the repo, the main session runs `gortex daemon start --detach`, then
+  `gortex track "F:\Github\ha-agenthub"`.
+- Index coverage: `container/app`, `container/tests`, `custom_components`, `scripts` (Python, plus the dashboard JS,
+  Jinja `.html` and CSS under `container/app/dashboard/` and the orb card JS), `docs/`, `brain/`, `.agents/skills/`,
+  `.github/workflows/` and the root files. Known gap: vendored assets under `container/app/dashboard/static/vendor/`
+  (JS, CSS, README) are not indexed; read them directly when needed.
+- `ask` is not available (no LLM provider configured) and no guard rules exist, so `guards` returns nothing (checked
+  2026-12-28).
 - Not indexed and never hand-edited: `.venv*/`, `*_cache/`, `container/data/`, `secrets/`, `docs/SubAgent/`,
   `node_modules/`.
-- Worktrees under `.claude/worktrees/` are not indexed. Gortex answers a session inside one from the `main` graph
-  (checked: no route, base corpus), so results can differ from the worktree's branch. In a worktree, use Gortex to
-  orient, then read the files you changed or depend on directly from the worktree path.
 
-The Gortex rule, to paste into every child prompt:
+| Job | Tool (main operations) |
+|---|---|
+| Recover context | `recall` (`distill`, `surface`, `memories`, `notes`) |
+| Start a task | `explore` (`task` for diagnosis or changes, `localize` to find evidence, `outline` for an overview) |
+| Find | `search` (`symbols`, `text`, `files`, `ast`, `artifacts`) |
+| Read | `read` (`file`, `source`, `symbols`, `summary`, `editing_context`) |
+| Follow code | `relations` (`callers`, `usages`, `dependents`, `implementations`), `trace` (`call_chain`, `path`, `flow`, `taint`) |
+| Judge structure and quality | `analyze` (architecture, cycles, dead code, clones, hotspots, coverage gaps, SAST; `kind:"help"` lists all) |
+| Plan a change | `change` (`impact`, `verify`, `api_impact`, `edit_plan`, `preview`, `simulate`) |
+| Compare variants off disk | `overlay` (`fork`, `push`, `switch`, `merge`), then `change` (`compare_branches`) and `edit` (`apply_overlay`) |
+| Change code | `edit` (`symbol`, `file`, `write`, `batch`, `scaffold`), `refactor` (`rename`, `delete`, `fix_all`, `apply_code_action`) |
+| Check a change | `change` (`detect`, `tests`, `contract`, `diagnostics`) |
+| Review | `review` (`run`, `pack`, `questions`, `critique`), `pr` (`list`, `triage`, `risk`, `impact`, `conflicts`), `publish_review` (`post`) |
+| Keep a finding | `remember` (`note` for this session, `memory` across sessions) |
+| Coordinate | `session` (`agents`, `planning_mode`, `workflow`), `workspace` (`checkouts`, `index`, `repos`), `workspace_admin` |
+| Handle large results, exact schemas | `response` (`grep`, `slice`, `peek`), `capabilities` (`detail:"schema"`) |
 
-> Navigate with the Gortex MCP tools (`mcp__gortex__search`, `explore`, `read`, `relations`, `trace`, `analyze`,
-> `change`) instead of grep, glob or read sweeps. Symbol ids are `ha-agenthub/<path>::<Symbol>`. Read with the
-> native Read tool only the file you are about to edit. Before changing code call `change(operation:"impact")`
-> on the symbol. Do not run `gortex install`, `gortex init`, `gortex track` or restart the daemon; if Gortex
-> reports the repo untracked or unreachable, stop and report it.
+Every code change, by any agent, follows this order:
+
+1. `recall(operation:"surface")` for the task, `explore(operation:"task")`, then `read(operation:"editing_context")`.
+2. `change(operation:"impact")` before the first edit, plus `verify` for a signature and `api_impact` for a route.
+3. Write with `edit` or `refactor`; preview risky edits with `change(operation:"preview")` or `dry_run:true`.
+4. `change(operation:"detect")`, then `tests` and `contract` on the symbols it returns. Then run ruff and the relevant
+   test suite ("Tool paths"); graph results select tests, they do not replace running them.
+
+Limits:
+
+- Outside the repo: `publish_review` posts to GitHub, so only the main session calls it, and only when the user asks.
+- Shared state: subagents may share the main session's MCP connection. Only the main session calls `workspace_admin`,
+  `planning_mode`, `workflow` or the proxy operations; `untrack` needs the user's request. `overlay` belongs to one
+  agent at a time, named in its brief; other agents use `change` (`preview`, `simulate`).
+- Agents editing the same checkout in parallel register through `session(operation:"agents")` with their own `id` and
+  lock their paths; give each its `id` and paths in the brief. Locks are advisory: still split the work so that no two
+  agents edit one file.
+- Worktrees: a linked worktree is served as its own overlay with its uncommitted changes, never `track` it. An agent
+  whose session runs elsewhere passes the worktree `view` on every call. The main session sends one query with that
+  view right after creating the worktree. While a view builds or is stale, `edit` refuses with `view_building` or
+  `view_read_only`: retry once, then edit by absolute worktree path with the native tools and keep Gortex for the
+  rest. This includes `.claude/worktrees/` (checked 2026-12-28).
+- Memory: Gortex holds facts tied to symbols (invariants, gotchas), the brain project decisions, the library lessons
+  beyond the repo. Gortex memory is local to this machine, so a rule every agent needs goes into the docs.
+- `edit` operations that generate files (`docs`, `wiki`, `skill`, `export_graph`) run only on request.
+
+Gortex brief, to paste into subagent briefs (drop the last line outside a worktree):
+
+> Use the Gortex MCP tools (`mcp__gortex__*`) for all work on indexed code: no grep, glob, shell or read sweeps.
+> Symbol ids are `ha-agenthub/<path>::<Symbol>`. If the tools' schemas are deferred, load them first. Start with
+> `recall(operation:"surface")`, then `explore` (`localize` to find, `task` to diagnose or change); continue with
+> `search`, `read`, `relations`, `trace` and `analyze`. Before an edit call `change(operation:"impact")`, for a
+> signature also `verify`. Write with `edit` or `refactor`. Afterwards call `change` with `detect`, then `tests` and
+> `contract`, and run the checks named in this brief. For a review use `review` and `pr`. Save symbol-bound invariants
+> and gotchas with `remember(operation:"memory")`. Get exact arguments from
+> `capabilities(domain, operation, detail:"schema")`. Do not call `publish_review`, `workspace_admin`,
+> `planning_mode`, `workflow` or the proxy operations, use `overlay` only if this brief assigns it, and never install,
+> track or restart Gortex. If the tools are missing or the repo is untracked or unreachable, stop and report it. If
+> `edit` refuses with `view_building` or `view_read_only`, retry once, then use the native edit tool on the absolute
+> path. Report symbol ids, `file:line` evidence, the results of the `change` checks and every memory you saved.
+> Pass on every Gortex call: `view:{kind:"worktree",path:"<absolute worktree root>"}`.
 
 ## Knowledge library (Athenaeum MCP)
 
