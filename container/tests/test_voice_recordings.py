@@ -986,6 +986,21 @@ class TestUnconfirmedTurns:
         assert not list(recordings_dir().glob("*.wav"))
 
 
+async def test_wait_recordings_lets_a_just_finished_recording_leave():
+    """A recording that is done but not yet removed must not spin the wait loop."""
+    service = _capture_service([[0.98, 0.05, 0.0]])
+    finished = asyncio.get_running_loop().create_future()
+    service._recordings["turn"] = finished
+    finished.add_done_callback(lambda _done: service._recordings.pop("turn", None))
+    finished.set_result(None)
+
+    with patch("app.voice.service.asyncio.gather", side_effect=[asyncio.gather(finished)]) as gather:
+        await service.wait_recordings()
+
+    gather.assert_called_once()
+    assert service._recordings == {}
+
+
 class TestZeroProfilesAndStoreTimeCheck:
     @pytest.mark.usefixtures("recording_enabled")
     async def test_turn_without_profiles_is_recorded(self, db_repository):

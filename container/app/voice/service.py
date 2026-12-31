@@ -534,6 +534,9 @@ class SpeakerIdService:
         """Wait for in-flight recordings, trace links and discards (tests, shutdown)."""
         while self._recordings or self._links:
             await asyncio.gather(*self._recordings.values(), *self._links, return_exceptions=True)
+            # Finished tasks leave the maps in a done callback. Awaiting only finished tasks
+            # never yields, so give the loop one pass or this spins forever.
+            await asyncio.sleep(0)
 
     def _engine_ready_or_warm_up(self) -> bool:
         """True when the engine can embed now; otherwise start a background warm-up.
