@@ -334,6 +334,15 @@ _EXACT_NAME_ANNOTATION = (
     "unless the request clearly names another candidate."
 )
 
+# Aliases are shown per candidate, spoken ones first. Without them the LLM sees
+# only the friendly name and rejects a candidate that was recalled by its alias.
+_CANDIDATE_MAX_ALIASES = 5
+_ALIAS_LABEL = "also called"
+_ALIAS_ANNOTATION = (
+    f"Names after '{_ALIAS_LABEL}' are further names of the same candidate, including common mishearings. "
+    "Match the request against them exactly as you match it against the candidate's main name."
+)
+
 # Follow-up inversion: on the turn answering a pending clarifying question,
 # tied candidates are resolved by the answer instead of re-asking. The
 # pending question is interpolated as delimited, length-bounded data.
@@ -472,6 +481,22 @@ def _exact_name_candidate(recalled: list[tuple[Any, RecallScore]], query_tokens:
     if len(maximal) != 1:
         return None
     return maximal[0][0], maximal[0][1]
+
+
+def _candidate_aliases(entry: Any, friendly_name: str, query_tokens: set[str]) -> list[str]:
+    """Sanitized, bounded aliases of ``entry`` for its candidate line, spoken ones first.
+
+    Aliases that only repeat the friendly name or another alias are left out.
+    """
+    seen = {friendly_name.casefold()}
+    aliases: list[str] = []
+    for raw in getattr(entry, "aliases", None) or []:
+        alias = sanitize_untrusted_text(raw, UNTRUSTED_NAME_MAX_CHARS)
+        if alias and alias.casefold() not in seen:
+            seen.add(alias.casefold())
+            aliases.append(alias)
+    aliases.sort(key=lambda alias: query_tokens.isdisjoint(normalize_tokenize(alias)))
+    return aliases[:_CANDIDATE_MAX_ALIASES]
 
 
 def _is_unavailable(entry: Any) -> bool:
@@ -822,9 +847,10 @@ class ActionableAgent(BaseAgent):
         """Build the closed-contract candidate block from keyword recall.
 
         Returns ``(block, scored_candidates)``. The block lists candidates
-        as ``entity_id -- friendly_name (state)``; the LLM must emit the
-        ``entity_id`` field verbatim from this list (an id outside the list
-        is rejected fail-closed by the executor, without a matcher re-run).
+        as ``entity_id -- friendly_name (state)``, followed by the entity's
+        aliases if it has any; the LLM must emit the ``entity_id`` field
+        verbatim from this list (an id outside the list is rejected
+        fail-closed by the executor, without a matcher re-run).
         An empty recall yields :meth:`_no_candidates_context`.
         """
         # Keep recall and rendering on the same per-task registry snapshot.
@@ -841,8 +867,11 @@ class ActionableAgent(BaseAgent):
         if not recalled:
             return self._no_candidates_context(), []
 
-        # Friendly names and states are untrusted (anyone who can rename a
-        # device or set a text state controls them): delimited and bounded.
+        # Friendly names, aliases and states are untrusted (anyone who can
+        # rename a device or set a text state controls them): delimited and
+        # bounded.
+        query_tokens = _recall_query_tokens(task)
+        has_aliases = False
         candidate_lines = []
         music = self.agent_card.agent_id == "music-agent"
         group_labels = self._music_group_labels(recalled) if music else {}
@@ -862,6 +891,10 @@ class ActionableAgent(BaseAgent):
             if entity_id in group_labels:
                 label = f"{label}, {group_labels[entity_id]}"
             suffix = f" [{label}]" if label else ""
+            aliases = _candidate_aliases(entry, friendly_name, query_tokens)
+            if aliases:
+                has_aliases = True
+                suffix = f" [{_ALIAS_LABEL}: {', '.join(aliases)}]{suffix}"
             if music and _entry_area(entry) and entity_id.startswith("media_player."):
                 area = getattr(entry, "area_name", None) or _entry_area(entry)
                 location = f"area: {sanitize_untrusted_text(area, UNTRUSTED_NAME_MAX_CHARS)}"
@@ -882,6 +915,8 @@ class ActionableAgent(BaseAgent):
         )
         lines = [header, wrap_untrusted_data("\n".join(candidate_lines))]
         lines.append(UNTRUSTED_DATA_NOTE)
+        if has_aliases:
+            lines.append(_ALIAS_ANNOTATION)
         lines.append("")
         if optional_candidates:
             lines.append(_OPTIONAL_CANDIDATES_NOTE)
@@ -894,7 +929,7 @@ class ActionableAgent(BaseAgent):
         )
         # Exact-name hint: one candidate carries exactly the spoken name.
         # The LLM still decides; the hint replaces the ambiguity note.
-        exact = _exact_name_candidate(recalled, _recall_query_tokens(task))
+        exact = _exact_name_candidate(recalled, query_tokens)
         if exact is not None:
             index, exact_entry = exact
             lines.append("")

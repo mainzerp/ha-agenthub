@@ -39,7 +39,7 @@ _litellm_mock.RateLimitError = _RateLimitError
 sys.modules.setdefault("litellm", _litellm_mock)
 
 import app.llm.client  # noqa: E402,F401
-from app.agents.classification_engine import ClassificationEngine  # noqa: E402
+from app.agents.classification_engine import _NEW_REQUEST_FIRST_HINT, ClassificationEngine  # noqa: E402
 from app.agents.dispatch_manager import (  # noqa: E402
     _CANNED_ACTION_UNCONFIRMED_SPEECH,
     _CANNED_TIMEOUT_SPEECH,
@@ -232,6 +232,32 @@ class TestFollowupPinning:
         assert request.params["agent_id"] == "light-agent"
         assert request.params["task"].context.pending_question is None
         assert request.params["task"].context.is_followup is False
+
+    @patch("app.agents.orchestrator.SettingsRepository")
+    @patch("app.llm.client.complete", new_callable=AsyncMock)
+    async def test_open_question_prompt_checks_for_a_new_request_first(self, mock_complete, mock_settings):
+        """A complete command after a question keeps its own agent and action.
+
+        Only a turn with an open question carries the rule, ahead of the merge
+        instruction it limits.
+        """
+        mock_settings.get_value = AsyncMock(side_effect=_settings())
+        orch, dispatcher = _make_orchestrator()
+        orch._conversation_manager.set_pending_question("conv-own", "Turn off the garland instead?", "light-agent")
+        mock_complete.return_value = "music-agent (95%): stop the radio in the hall"
+        dispatcher.dispatch = AsyncMock(return_value={"speech": "Stopped."})
+
+        await orch.handle_task(_task("stop the radio in the hall", conversation_id="conv-own"))
+
+        prompt = mock_complete.await_args.args[1][0]["content"]
+        assert prompt.index(_NEW_REQUEST_FIRST_HINT) < prompt.index("merge the answer with the earlier")
+        request = dispatcher.dispatch.await_args.args[0]
+        assert request.params["agent_id"] == "music-agent"
+        assert request.params["task"].description == "stop the radio in the hall"
+
+        mock_complete.reset_mock()
+        await orch.handle_task(_task("stop the radio in the hall", conversation_id="conv-plain"))
+        assert _NEW_REQUEST_FIRST_HINT not in mock_complete.await_args.args[1][0]["content"]
 
     async def test_unpinnable_pending_agent_is_ignored(self):
         """Comma-joined multi-agent tags and pseudo agents are never pinned."""

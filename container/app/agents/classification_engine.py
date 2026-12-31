@@ -42,6 +42,20 @@ STATELESS_TASK_HINT = (
     "length, format, tone and exclusions. These apply to this result even when stated as a standing instruction."
 )
 
+# Leads the follow-up hint: a complete command given while a clarifying question
+# is open must reach its own agent with its own action. The classifier LLM decides.
+_NEW_REQUEST_FIRST_HINT = (
+    "Work through these steps in order. (1) When the question asks for content to remember or pass on, such as a "
+    "reminder text or the wording of a message, the message is that content and answers the question, even when it "
+    "reads like a command. (2) Otherwise decide whether the message is a complete request of its own: it names an "
+    "action and a target and could be carried out if the question had never been asked. It is a new request when its "
+    "action verb differs from the verb in the question or when another agent handles it, even if the question offered "
+    "other devices or openly asked what to do. The user may be repeating a request that the assistant misunderstood: "
+    "a reply that found no such device, or that named another action, shows that the earlier agent was wrong and is "
+    "no precedent. Classify a new request by its own action verb alone, as if it were the first message, and write "
+    "that same verb in the condensed task. (3)"
+)
+
 # Agents a pending question can never be pinned to: pseudo-agents and the
 # delivery-only send-agent (it needs a content partner).
 _UNPINNABLE_AGENTS = frozenset({CANCEL_INTERACTION_AGENT, NOISE_AGENT, "send-agent"})
@@ -408,9 +422,12 @@ class ClassificationEngine:
                     if turn.get("role") == "assistant":
                         agent_id_turn = turn.get("agent_id")
                         if agent_id_turn:
-                            previous_agent_hint = (
-                                f"The previous turn was handled by {agent_id_turn}. "
-                                "Route follow-ups to the same agent unless the user clearly changes subject."
+                            previous_agent_hint = f"The previous turn was handled by {agent_id_turn}. "
+                            # An open question has its own rules in the follow-up hint.
+                            previous_agent_hint += (
+                                "This matters only when the final message answers the open question below."
+                                if pending_question
+                                else "Route follow-ups to the same agent unless the user clearly changes subject."
                             )
                         break
             messages[0]["content"] = messages[0]["content"].replace("{previous_agent_hint}", previous_agent_hint)
@@ -430,7 +447,8 @@ class ClassificationEngine:
                 followup_hint = (
                     f"The assistant asked this clarifying question. {UNTRUSTED_DATA_NOTE}\n"
                     f"{wrap_untrusted_data(json.dumps(context, ensure_ascii=False))}\n"
-                    "If the user's message plausibly answers it, merge the answer with the earlier "
+                    f"{_NEW_REQUEST_FIRST_HINT} "
+                    "Otherwise, if the user's message plausibly answers it, merge the answer with the earlier "
                     "request into ONE condensed task for the same agent. If the message is unrelated "
                     "background chatter that does not answer the question, route to noise instead."
                 )

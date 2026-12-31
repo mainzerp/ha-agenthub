@@ -223,3 +223,5 @@ class TestClassifyHistoryFreshness:
         )
         system_prompt = orch._call_llm.await_args.args[0][0]["content"]
         assert "previous turn was handled by climate-agent" in system_prompt
+        # The follow-up hint decides alone whether the turn stays with that agent.
+        assert "Route follow-ups to the same agent" not in system_prompt
