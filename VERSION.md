@@ -1,12 +1,24 @@
 # Version
 
-**Current Version:** 3.21.4
+**Current Version:** 3.21.5
 
 ## Recent Changes
 
-(tracking changes since 3.21.4)
+(tracking changes since 3.21.5)
 
 ## Version History
+
+### 3.21.5 (PATCH) -- aliases and new commands after a question
+
+- Device agents now see up to five Home Assistant aliases per candidate.
+  A name such as a common mishearing can be matched to the device it
+  belongs to, instead of ending in "device not found" (fa36a52).
+- A complete new command given while the assistant waits for an answer
+  goes to its own agent and keeps its own action. "Close the blinds"
+  after a question about lights no longer turns into "switch off". Short
+  answers still reach the agent that asked (fa36a52).
+- Waiting for voice recordings that finish at the same moment no longer
+  hangs. This only affected the test suite (644384c).
 
 ### 3.21.4 (PATCH) -- reliable alarms, todo lists and cache updates
 

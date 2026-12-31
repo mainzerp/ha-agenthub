@@ -228,7 +228,7 @@ Live pipeline in board format — headings are columns, cards are
   Schlafzimmer" after a light question became "ausschalten" for light-agent; on
   12-16 "Licht Küche ausschalten" stayed with general-agent. Change:
   `_NEW_REQUEST_FIRST_HINT` and the previous-agent hint in
-  classification_engine.py.
+  classification_engine.py. Commit fa36a52; v3.21.5.
   Evidence: 57 recorded follow-up turns and 12 made-up ones replayed against the live
   model, classification only. The bedroom sentence went from 0 of 3 to 3 of 3,
   "Licht Küche ausschalten" now reaches light-agent, no recorded turn got
@@ -236,7 +236,7 @@ Live pipeline in board format — headings are columns, cards are
   Known limit: after the user said "schließe alle Lampen" and the assistant then
   misread a cover command as a light, a repeat of that command can still go to
   light-agent.
-  Needs user check on the test image: let a light question open, then say
+  Needs user check on 3.21.5: let a light question open, then say
   "schließe bitte die Kuppeln im Schlafzimmer"; the covers close. Short answers
   such as "Ja" or "Girlande" still reach the asking agent.
 
@@ -263,8 +263,8 @@ Live pipeline in board format — headings are columns, cards are
   tests/unit/ha_client/test_entity_registry_aliases.py; full gate as above.
   Follow-up 2026-12-31: on 12-30 "Gelande ausschalten" still failed live. The
   alias recalled the garland, but the candidate block showed only its friendly
-  name. The block now lists up to 5 aliases per candidate. Not released yet;
-  test_actionable_keyword_recall.py passes (37).
+  name. The block now lists up to 5 aliases per candidate. Commit
+  fa36a52; v3.21.5. test_actionable_keyword_recall.py passes (37).
   Needs user check: "Estisch einschalten" right after an Ambiente command
   switches light.esstisch; after the deploy, "Gelande ausschalten" switches the
   garland via the HA alias and "Schlafzimmer ausschalten" does not pick it alone;
